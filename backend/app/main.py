@@ -8,6 +8,7 @@ from app.core.dependencies import get_current_user_id
 from app.core.security import create_access_token, hash_password, verify_password
 from app.db import engine
 from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse
+from app.schemas.listings import ListingCreate
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("campus_marketplace")
@@ -115,6 +116,93 @@ def read_current_user(user_id: int = Depends(get_current_user_id)):
     )
     return dict(user)
 
+@app.post("/listings", status_code=201)
+def create_listing(
+    listing: ListingCreate,
+    seller_id: int = Depends(get_current_user_id),
+):
+    seller_email = None
+    try:
+        with engine.begin() as connection:
+            seller = connection.execute(
+                text("SELECT id, email, role FROM users WHERE id = :seller_id"),
+                {"seller_id": seller_id},
+            ).mappings().one_or_none()
+
+            if seller is None:
+                logger.warning("Listing creation denied: missing user_id=%s", seller_id)
+                raise HTTPException(status_code=401, detail="User account no longer exists")
+
+            seller_email = seller["email"]
+            if seller["role"] != "seller":
+                logger.warning(
+                    "Listing creation denied: user_id=%s email=%s is not a seller",
+                    seller_id,
+                    seller["email"],
+                )
+                raise HTTPException(status_code=403, detail="Seller account required")
+
+            category_exists = connection.execute(
+                text("SELECT id FROM categories WHERE id = :category_id"),
+                {"category_id": listing.category_id},
+            ).scalar_one_or_none()
+
+            if category_exists is None:
+                logger.warning(
+                    "Listing creation rejected: category not found seller_id=%s email=%s category_id=%s",
+                    seller_id,
+                    seller_email,
+                    listing.category_id,
+                )
+                raise HTTPException(status_code=404, detail="Category not found")
+
+            result = connection.execute(
+                text(
+                    """
+                    INSERT INTO listings (
+                        seller_id, category_id, title, description,
+                        item_condition, price, quantity
+                    )
+                    VALUES (
+                        :seller_id, :category_id, :title, :description,
+                        :item_condition, :price, :quantity
+                    )
+                    """
+                ),
+                {
+                    "seller_id": seller_id,
+                    "category_id": listing.category_id,
+                    "title": listing.title,
+                    "description": listing.description,
+                    "item_condition": listing.item_condition,
+                    "price": listing.price,
+                    "quantity": listing.quantity,
+                },
+            )
+            listing_id = result.lastrowid
+
+    except SQLAlchemyError as exc:
+        logger.exception(
+            "Listing creation failed: user_id=%s email=%s category_id=%s",
+            seller_id,
+            seller_email,
+            listing.category_id,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Database unavailable",
+        ) from exc
+
+    logger.info(
+        "Listing created: listing_id=%s seller_id=%s email=%s category_id=%s title=%s quantity=%s",
+        listing_id,
+        seller_id,
+        seller_email,
+        listing.category_id,
+        listing.title,
+        listing.quantity,
+    )
+    return {"listing_id": listing_id}
 
 @app.get("/health")
 def health_check():

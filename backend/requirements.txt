@@ -4,3 +4,4 @@ SQLAlchemy
 PyMySQL
 email-validator
 bcrypt
+PyJWT

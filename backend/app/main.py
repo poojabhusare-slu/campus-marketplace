@@ -177,6 +177,64 @@ def list_listings(
     }
 
 
+@app.get("/listings/{listing_id}")
+def get_listing(listing_id: int):
+    try:
+        with engine.connect() as connection:
+            listing = connection.execute(
+                text(
+                    """
+                    SELECT
+                        l.id,
+                        l.title,
+                        l.description,
+                        l.item_condition,
+                        l.price,
+                        l.quantity,
+                        l.category_id,
+                        c.name AS category_name,
+                        l.seller_id,
+                        u.name AS seller_name,
+                        u.email AS seller_email,
+                        l.created_at,
+                        l.updated_at
+                    FROM listings AS l
+                    JOIN categories AS c ON c.id = l.category_id
+                    JOIN users AS u ON u.id = l.seller_id
+                    WHERE l.id = :listing_id
+                      AND l.status = 'active'
+                      AND l.quantity > 0
+                    """
+                ),
+                {"listing_id": listing_id},
+            ).mappings().one_or_none()
+    except SQLAlchemyError as exc:
+        logger.exception(
+            "Could not retrieve listing details: listing_id=%s",
+            listing_id,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Database unavailable",
+        ) from exc
+
+    if listing is None:
+        logger.warning(
+            "Listing details not found or unavailable: listing_id=%s",
+            listing_id,
+        )
+        raise HTTPException(status_code=404, detail="Listing not found")
+
+    result = dict(listing)
+    seller_email = result.pop("seller_email")
+    logger.info(
+        "Listing details retrieved: listing_id=%s seller_email=%s",
+        listing_id,
+        seller_email,
+    )
+    return result
+
+
 @app.post("/listings", status_code=201)
 def create_listing(
     listing: ListingCreate,

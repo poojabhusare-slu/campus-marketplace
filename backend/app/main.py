@@ -9,6 +9,7 @@ from app.core.security import create_access_token, hash_password, verify_passwor
 from app.db import engine
 from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse
 from app.schemas.listings import ListingCreate, ListingUpdate
+from app.schemas.reservations import ReservationCreate
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("campus_marketplace")
@@ -522,6 +523,146 @@ def delete_listing(
     )
     return {"listing_id": listing_id, "status": "inactive"}
 
+@app.post("/reservations", status_code=201)
+def create_reservation(
+    request: ReservationCreate,
+    buyer_id: int = Depends(get_current_user_id),
+):
+    buyer_email = None
+
+    try:
+        with engine.begin() as connection:
+            buyer = connection.execute(
+                text("SELECT email, role FROM users WHERE id = :buyer_id"),
+                {"buyer_id": buyer_id},
+            ).mappings().one_or_none()
+
+            if buyer is None:
+                raise HTTPException(status_code=401, detail="User account no longer exists")
+
+            buyer_email = buyer["email"]
+            if buyer["role"] != "buyer":
+                logger.warning(
+                    "Reservation denied: user_id=%s email=%s is not a buyer",
+                    buyer_id,
+                    buyer_email,
+                )
+                raise HTTPException(status_code=403, detail="Buyer account required")
+
+            listing = connection.execute(
+                text(
+                    """
+                    SELECT id, seller_id, quantity, version, status
+                    FROM listings
+                    WHERE id = :listing_id
+                    """
+                ),
+                {"listing_id": request.listing_id},
+            ).mappings().one_or_none()
+
+            if listing is None:
+                logger.warning(
+                    "Reservation rejected: listing not found listing_id=%s buyer_email=%s",
+                    request.listing_id,
+                    buyer_email,
+                )
+                raise HTTPException(status_code=404, detail="Listing not found")
+
+            if listing["seller_id"] == buyer_id:
+                raise HTTPException(status_code=403, detail="You cannot reserve your own listing")
+
+            if listing["status"] != "active" or listing["quantity"] < 1:
+                logger.warning(
+                    "Reservation conflict: unavailable listing_id=%s buyer_email=%s",
+                    request.listing_id,
+                    buyer_email,
+                )
+                raise HTTPException(status_code=409, detail="Listing is no longer available")
+
+            update_result = connection.execute(
+                text(
+                    """
+                    UPDATE listings
+                    SET status = CASE WHEN quantity = 1 THEN 'sold' ELSE status END,
+                        quantity = quantity - 1,
+                        version = version + 1
+                    WHERE id = :listing_id
+                      AND version = :version
+                      AND quantity > 0
+                      AND status = 'active'
+                    """
+                ),
+                {
+                    "listing_id": request.listing_id,
+                    "version": listing["version"],
+                },
+            )
+
+            if update_result.rowcount != 1:
+                logger.warning(
+                    "Reservation conflict: inventory changed listing_id=%s buyer_email=%s",
+                    request.listing_id,
+                    buyer_email,
+                )
+                raise HTTPException(status_code=409, detail="Listing is no longer available")
+
+            result = connection.execute(
+                text(
+                    """
+                    INSERT INTO reservations (buyer_id, listing_id, expires_at)
+                    VALUES (
+                        :buyer_id,
+                        :listing_id,
+                        DATE_ADD(UTC_TIMESTAMP(), INTERVAL 15 MINUTE)
+                    )
+                    """
+                ),
+                {
+                    "buyer_id": buyer_id,
+                    "listing_id": request.listing_id,
+                },
+            )
+            reservation_id = result.lastrowid
+
+            expires_at = connection.execute(
+                text("SELECT expires_at FROM reservations WHERE id = :reservation_id"),
+                {"reservation_id": reservation_id},
+            ).scalar_one()
+
+    except IntegrityError as exc:
+        logger.warning(
+            "Reservation rejected: buyer already reserved listing_id=%s buyer_email=%s",
+            request.listing_id,
+            buyer_email,
+        )
+        raise HTTPException(
+            status_code=409,
+            detail="You already have a reservation for this listing",
+        ) from exc
+    except SQLAlchemyError as exc:
+        logger.exception(
+            "Reservation failed: listing_id=%s buyer_id=%s email=%s",
+            request.listing_id,
+            buyer_id,
+            buyer_email,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Database unavailable",
+        ) from exc
+
+    logger.info(
+        "Reservation created: reservation_id=%s listing_id=%s buyer_id=%s email=%s",
+        reservation_id,
+        request.listing_id,
+        buyer_id,
+        buyer_email,
+    )
+    return {
+        "reservation_id": reservation_id,
+        "status": "pending",
+        "expires_at": expires_at,
+    }
 
 @app.get("/health")
 def health_check():

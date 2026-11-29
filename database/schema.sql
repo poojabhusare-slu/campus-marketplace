@@ -32,3 +32,20 @@ CREATE TABLE listings (
         FOREIGN KEY (category_id) REFERENCES categories(id),
     CONSTRAINT chk_listings_price CHECK (price > 0)
 );
+
+CREATE TABLE reservations (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    buyer_id BIGINT UNSIGNED NOT NULL,
+    listing_id BIGINT UNSIGNED NOT NULL,
+    status ENUM('pending', 'confirmed', 'expired', 'cancelled')
+        NOT NULL DEFAULT 'pending',
+    expires_at DATETIME NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_reservations_buyer
+        FOREIGN KEY (buyer_id) REFERENCES users(id),
+    CONSTRAINT fk_reservations_listing
+        FOREIGN KEY (listing_id) REFERENCES listings(id),
+    CONSTRAINT uq_reservations_buyer_listing
+        UNIQUE (buyer_id, listing_id),
+    INDEX idx_reservations_expiry (status, expires_at)
+);

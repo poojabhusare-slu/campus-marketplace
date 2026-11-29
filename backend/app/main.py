@@ -313,6 +313,97 @@ def update_listing(
     )
     return {"listing_id": listing_id, "updated_fields": sorted(values.keys())}
 
+
+@app.delete("/listings/{listing_id}")
+def delete_listing(
+    listing_id: int,
+    seller_id: int = Depends(get_current_user_id),
+):
+    seller_email = None
+    logger.info(
+        "Listing deactivation requested: listing_id=%s user_id=%s",
+        listing_id,
+        seller_id,
+    )
+
+    try:
+        with engine.begin() as connection:
+            seller = connection.execute(
+                text("SELECT email, role FROM users WHERE id = :seller_id"),
+                {"seller_id": seller_id},
+            ).mappings().one_or_none()
+
+            if seller is None:
+                logger.warning(
+                    "Listing deactivation denied: missing user_id=%s listing_id=%s",
+                    seller_id,
+                    listing_id,
+                )
+                raise HTTPException(status_code=401, detail="User account no longer exists")
+
+            seller_email = seller["email"]
+            if seller["role"] != "seller":
+                logger.warning(
+                    "Listing deactivation denied: user_id=%s email=%s is not a seller",
+                    seller_id,
+                    seller_email,
+                )
+                raise HTTPException(status_code=403, detail="Seller account required")
+
+            existing = connection.execute(
+                text("SELECT seller_id, status FROM listings WHERE id = :listing_id"),
+                {"listing_id": listing_id},
+            ).mappings().one_or_none()
+
+            if existing is None or existing["seller_id"] != seller_id:
+                logger.warning(
+                    "Listing deactivation denied: listing_id=%s user_id=%s email=%s",
+                    listing_id,
+                    seller_id,
+                    seller_email,
+                )
+                raise HTTPException(status_code=404, detail="Listing not found")
+
+            if existing["status"] == "inactive":
+                logger.info(
+                    "Listing already inactive: listing_id=%s seller_id=%s email=%s",
+                    listing_id,
+                    seller_id,
+                    seller_email,
+                )
+                return {"listing_id": listing_id, "status": "inactive"}
+
+            connection.execute(
+                text(
+                    """
+                    UPDATE listings
+                    SET status = 'inactive', version = version + 1
+                    WHERE id = :listing_id AND seller_id = :seller_id
+                    """
+                ),
+                {"listing_id": listing_id, "seller_id": seller_id},
+            )
+    except SQLAlchemyError as exc:
+        logger.exception(
+            "Listing deactivation failed: listing_id=%s user_id=%s email=%s",
+            listing_id,
+            seller_id,
+            seller_email,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Database unavailable",
+        ) from exc
+
+    logger.info(
+        "Listing deactivated: listing_id=%s seller_id=%s email=%s",
+        listing_id,
+        seller_id,
+        seller_email,
+    )
+    return {"listing_id": listing_id, "status": "inactive"}
+
+
 @app.get("/health")
 def health_check():
     return {"status": "ok"}

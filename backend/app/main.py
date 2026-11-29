@@ -8,7 +8,7 @@ from app.core.dependencies import get_current_user_id
 from app.core.security import create_access_token, hash_password, verify_password
 from app.db import engine
 from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse
-from app.schemas.listings import ListingCreate
+from app.schemas.listings import ListingCreate, ListingUpdate
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("campus_marketplace")
@@ -203,6 +203,115 @@ def create_listing(
         listing.quantity,
     )
     return {"listing_id": listing_id}
+
+@app.patch("/listings/{listing_id}")
+def update_listing(
+    listing_id: int,
+    changes: ListingUpdate,
+    seller_id: int = Depends(get_current_user_id),
+):
+    values = changes.model_dump(exclude_unset=True)
+    seller_email = None
+    logger.info(
+        "Listing update requested: listing_id=%s user_id=%s fields=%s",
+        listing_id,
+        seller_id,
+        sorted(values.keys()),
+    )
+
+    try:
+        with engine.begin() as connection:
+            seller = connection.execute(
+                text("SELECT email, role FROM users WHERE id = :seller_id"),
+                {"seller_id": seller_id},
+            ).mappings().one_or_none()
+
+            if seller is None:
+                logger.warning(
+                    "Listing update denied: missing user_id=%s listing_id=%s",
+                    seller_id,
+                    listing_id,
+                )
+                raise HTTPException(status_code=401, detail="User account no longer exists")
+
+            seller_email = seller["email"]
+            if seller["role"] != "seller":
+                logger.warning(
+                    "Listing update denied: user_id=%s email=%s is not a seller",
+                    seller_id,
+                    seller_email,
+                )
+                raise HTTPException(status_code=403, detail="Seller account required")
+
+            existing = connection.execute(
+                text("SELECT seller_id FROM listings WHERE id = :listing_id"),
+                {"listing_id": listing_id},
+            ).mappings().one_or_none()
+
+            if existing is None or existing["seller_id"] != seller_id:
+                logger.warning(
+                    "Listing update denied: listing_id=%s user_id=%s email=%s",
+                    listing_id,
+                    seller_id,
+                    seller_email,
+                )
+                raise HTTPException(status_code=404, detail="Listing not found")
+
+            if "category_id" in values:
+                category_id = connection.execute(
+                    text("SELECT id FROM categories WHERE id = :category_id"),
+                    {"category_id": values["category_id"]},
+                ).scalar_one_or_none()
+
+                if category_id is None:
+                    logger.warning(
+                        "Listing update rejected: missing category_id=%s listing_id=%s email=%s",
+                        values["category_id"],
+                        listing_id,
+                        seller_email,
+                    )
+                    raise HTTPException(status_code=404, detail="Category not found")
+
+            assignments = ", ".join(
+                f"{field} = :{field}" for field in values
+            )
+            assignments += ", version = version + 1"
+
+            connection.execute(
+                text(
+                    f"""
+                    UPDATE listings
+                    SET {assignments}
+                    WHERE id = :listing_id AND seller_id = :seller_id
+                    """
+                ),
+                {
+                    **values,
+                    "listing_id": listing_id,
+                    "seller_id": seller_id,
+                },
+            )
+
+    except SQLAlchemyError as exc:
+        logger.exception(
+            "Listing update failed: listing_id=%s user_id=%s email=%s",
+            listing_id,
+            seller_id,
+            seller_email,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Database unavailable",
+        ) from exc
+
+    logger.info(
+        "Listing updated: listing_id=%s seller_id=%s email=%s fields=%s",
+        listing_id,
+        seller_id,
+        seller_email,
+        sorted(values.keys()),
+    )
+    return {"listing_id": listing_id, "updated_fields": sorted(values.keys())}
 
 @app.get("/health")
 def health_check():

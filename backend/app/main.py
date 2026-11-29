@@ -1,6 +1,6 @@
 import logging
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Query
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
@@ -115,6 +115,67 @@ def read_current_user(user_id: int = Depends(get_current_user_id)):
         user["email"],
     )
     return dict(user)
+
+
+@app.get("/listings")
+def list_listings(
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+):
+    try:
+        with engine.connect() as connection:
+            rows = connection.execute(
+                text(
+                    """
+                    SELECT
+                        l.id,
+                        l.title,
+                        l.description,
+                        l.item_condition,
+                        l.price,
+                        l.quantity,
+                        l.category_id,
+                        c.name AS category_name,
+                        l.seller_id,
+                        u.name AS seller_name,
+                        l.created_at
+                    FROM listings AS l
+                    JOIN categories AS c ON c.id = l.category_id
+                    JOIN users AS u ON u.id = l.seller_id
+                    WHERE l.status = 'active' AND l.quantity > 0
+                    ORDER BY l.created_at DESC, l.id DESC
+                    LIMIT :fetch_limit OFFSET :offset
+                    """
+                ),
+                {"fetch_limit": limit + 1, "offset": offset},
+            ).mappings().all()
+    except SQLAlchemyError as exc:
+        logger.exception(
+            "Could not retrieve listings: limit=%s offset=%s",
+            limit,
+            offset,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Database unavailable",
+        ) from exc
+
+    has_more = len(rows) > limit
+    items = [dict(row) for row in rows[:limit]]
+    logger.info(
+        "Listings retrieved: count=%s limit=%s offset=%s has_more=%s",
+        len(items),
+        limit,
+        offset,
+        has_more,
+    )
+    return {
+        "items": items,
+        "limit": limit,
+        "offset": offset,
+        "has_more": has_more,
+    }
+
 
 @app.post("/listings", status_code=201)
 def create_listing(

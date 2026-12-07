@@ -5,3 +5,7 @@ PyMySQL
 email-validator
 bcrypt
 PyJWT
+APScheduler>=3.10,<4
+scikit-learn>=1.5,<2
+Pillow>=10,<13
+python-multipart>=0.0.9,<1

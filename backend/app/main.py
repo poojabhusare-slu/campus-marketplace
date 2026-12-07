@@ -1,20 +1,75 @@
+import base64
+import io
 import logging
+import uuid
+from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from apscheduler.schedulers.background import BackgroundScheduler
+from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from PIL import Image, UnidentifiedImageError
 
-from app.core.dependencies import get_current_user_id
+from app.core.dependencies import get_current_user_id, get_optional_user_id
 from app.core.security import create_access_token, hash_password, verify_password
 from app.db import engine
 from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse
 from app.schemas.listings import ListingCreate, ListingUpdate
 from app.schemas.reservations import ReservationCreate
+from app.services.recommendations import recommend_listings
+from app.services.reservations import expire_pending_reservations
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("campus_marketplace")
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+UPLOAD_DIR = Path(__file__).resolve().parents[1] / "uploads"
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+Image.MAX_IMAGE_PIXELS = 20_000_000
 
-app = FastAPI(title="Campus Marketplace API")
+
+def decode_listing_image(content: bytes):
+    if len(content) > MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="Image must be 5 MB or smaller")
+    try:
+        image = Image.open(io.BytesIO(content))
+        image_format = image.format
+        if image_format not in {"JPEG", "PNG", "WEBP"}:
+            raise HTTPException(status_code=415, detail="Upload a JPEG, PNG, or WebP image")
+        if image.width * image.height > 20_000_000:
+            raise HTTPException(status_code=413, detail="Image dimensions are too large")
+        image.load()
+        return image, image_format
+    except HTTPException:
+        raise
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
+        raise HTTPException(status_code=415, detail="The uploaded file is not a valid image") from exc
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    scheduler = BackgroundScheduler(timezone="UTC")
+    scheduler.add_job(expire_pending_reservations, "interval", minutes=1,
+                      id="expire_reservations", max_instances=1, coalesce=True)
+    scheduler.start()
+    logger.info("Reservation expiry scheduler started")
+    try:
+        yield
+    finally:
+        scheduler.shutdown(wait=False)
+        logger.info("Reservation expiry scheduler stopped")
+
+
+app = FastAPI(title="Campus Marketplace API", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
 
 
 @app.post("/auth/register", status_code=201)
@@ -132,6 +187,7 @@ def list_listings(
                         l.id,
                         l.title,
                         l.description,
+                        l.image_url,
                         l.item_condition,
                         l.price,
                         l.quantity,
@@ -178,8 +234,68 @@ def list_listings(
     }
 
 
+@app.get("/listings/search")
+def search_listings(
+    q: str = Query(default="", max_length=200),
+    category_id: int | None = Query(default=None, gt=0),
+    min_price: float | None = Query(default=None, ge=0),
+    max_price: float | None = Query(default=None, ge=0),
+    limit: int = Query(default=20, ge=1, le=100),
+    cursor: str | None = None,
+    user_id: int | None = Depends(get_optional_user_id),
+):
+    if min_price is not None and max_price is not None and min_price > max_price:
+        raise HTTPException(status_code=422, detail="min_price must not exceed max_price")
+    try:
+        offset = int(base64.urlsafe_b64decode(cursor.encode()).decode()) if cursor else 0
+        if offset < 0:
+            raise ValueError("negative cursor")
+    except (ValueError, UnicodeDecodeError, base64.binascii.Error) as exc:
+        raise HTTPException(status_code=422, detail="Invalid cursor") from exc
+
+    text_filter = """AND MATCH(l.title, l.description) AGAINST (:query IN NATURAL LANGUAGE MODE) > 0""" if q.strip() else ""
+    params = {"query": q.strip(), "category_id": category_id, "min_price": min_price,
+              "max_price": max_price, "user_id": user_id, "fetch_limit": limit + 1, "offset": offset}
+    try:
+        with engine.connect() as connection:
+            rows = connection.execute(text(f"""
+                SELECT l.id, l.title, l.description, l.image_url, l.item_condition, l.price, l.quantity,
+                       l.category_id, c.name AS category_name, l.seller_id,
+                       u.name AS seller_name, l.created_at,
+                       MATCH(l.title, l.description) AGAINST (:query IN NATURAL LANGUAGE MODE) AS relevance,
+                       COALESCE((SELECT AVG(v.price_at_view) FROM user_views v
+                                 WHERE v.user_id = :user_id), 0) AS preferred_price
+                FROM listings l JOIN categories c ON c.id = l.category_id
+                JOIN users u ON u.id = l.seller_id
+                WHERE l.status = 'active' AND l.quantity > 0
+                  AND (:category_id IS NULL OR l.category_id = :category_id)
+                  AND (:min_price IS NULL OR l.price >= :min_price)
+                  AND (:max_price IS NULL OR l.price <= :max_price)
+                  {text_filter}
+                ORDER BY
+                  (0.65 * COALESCE(MATCH(l.title, l.description) AGAINST (:query IN NATURAL LANGUAGE MODE), 0)
+                   + 0.20 / (1 + GREATEST(0, TIMESTAMPDIFF(DAY, l.created_at, UTC_TIMESTAMP())) / 30)
+                   + 0.15 * CASE WHEN :user_id IS NOT NULL AND COALESCE((SELECT AVG(v.price_at_view)
+                       FROM user_views v WHERE v.user_id = :user_id), 0) > 0
+                       THEN 1 / (1 + ABS(LOG((l.price + 0.01) /
+                           ((SELECT AVG(v.price_at_view) FROM user_views v WHERE v.user_id = :user_id) + 0.01))))
+                       ELSE 0 END) DESC,
+                  l.created_at DESC, l.id DESC
+                LIMIT :fetch_limit OFFSET :offset
+            """), params).mappings().all()
+    except SQLAlchemyError as exc:
+        logger.exception("Listing search failed: user_id=%s", user_id)
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
+    has_more = len(rows) > limit
+    items = [dict(row) for row in rows[:limit]]
+    for row in items:
+        row.pop("preferred_price", None)
+    next_cursor = base64.urlsafe_b64encode(str(offset + limit).encode()).decode() if has_more else None
+    return {"items": items, "next_cursor": next_cursor}
+
+
 @app.get("/listings/{listing_id}")
-def get_listing(listing_id: int):
+def get_listing(listing_id: int, user_id: int | None = Depends(get_optional_user_id)):
     try:
         with engine.connect() as connection:
             listing = connection.execute(
@@ -189,6 +305,7 @@ def get_listing(listing_id: int):
                         l.id,
                         l.title,
                         l.description,
+                        l.image_url,
                         l.item_condition,
                         l.price,
                         l.quantity,
@@ -228,6 +345,16 @@ def get_listing(listing_id: int):
 
     result = dict(listing)
     seller_email = result.pop("seller_email")
+    if user_id is not None:
+        try:
+            with engine.begin() as connection:
+                connection.execute(text("""INSERT INTO user_views (user_id, listing_id, price_at_view)
+                    VALUES (:user_id, :listing_id, :price)
+                    ON DUPLICATE KEY UPDATE price_at_view = VALUES(price_at_view), viewed_at = UTC_TIMESTAMP()"""),
+                    {"user_id": user_id, "listing_id": listing_id, "price": result["price"]})
+        except SQLAlchemyError as exc:
+            logger.exception("Could not record listing view: user_id=%s listing_id=%s", user_id, listing_id)
+            raise HTTPException(status_code=503, detail="Database unavailable") from exc
     logger.info(
         "Listing details retrieved: listing_id=%s seller_email=%s",
         listing_id,
@@ -275,6 +402,22 @@ def create_listing(
                     listing.category_id,
                 )
                 raise HTTPException(status_code=404, detail="Category not found")
+
+            duplicate_id = connection.execute(
+                text("""SELECT id FROM listings
+                       WHERE seller_id = :seller_id AND category_id = :category_id
+                         AND status = 'active'
+                         AND LOWER(TRIM(title)) = LOWER(TRIM(:title))
+                       LIMIT 1"""),
+                {"seller_id": seller_id, "category_id": listing.category_id,
+                 "title": listing.title},
+            ).scalar_one_or_none()
+            if duplicate_id is not None:
+                logger.warning(
+                    "Duplicate active listing rejected: seller_id=%s email=%s existing_listing_id=%s title=%s",
+                    seller_id, seller_email, duplicate_id, listing.title,
+                )
+                raise HTTPException(status_code=409, detail="You already have an active listing with this title in this category")
 
             result = connection.execute(
                 text(
@@ -364,7 +507,7 @@ def update_listing(
                 raise HTTPException(status_code=403, detail="Seller account required")
 
             existing = connection.execute(
-                text("SELECT seller_id FROM listings WHERE id = :listing_id"),
+                text("SELECT seller_id, category_id, title FROM listings WHERE id = :listing_id"),
                 {"listing_id": listing_id},
             ).mappings().one_or_none()
 
@@ -391,6 +534,23 @@ def update_listing(
                         seller_email,
                     )
                     raise HTTPException(status_code=404, detail="Category not found")
+
+            if "title" in values or "category_id" in values:
+                next_title = values.get("title", existing["title"])
+                next_category = values.get("category_id", existing["category_id"])
+                duplicate_id = connection.execute(
+                    text("""SELECT id FROM listings
+                           WHERE seller_id = :seller_id AND id <> :listing_id
+                             AND category_id = :category_id
+                             AND status = 'active'
+                             AND LOWER(TRIM(title)) = LOWER(TRIM(:title))
+                           LIMIT 1"""),
+                    {"seller_id": seller_id, "listing_id": listing_id,
+                     "category_id": next_category, "title": next_title},
+                ).scalar_one_or_none()
+                if duplicate_id is not None:
+                    raise HTTPException(status_code=409,
+                                        detail="You already have an active listing with this title in this category")
 
             assignments = ", ".join(
                 f"{field} = :{field}" for field in values
@@ -522,6 +682,61 @@ def delete_listing(
         seller_email,
     )
     return {"listing_id": listing_id, "status": "inactive"}
+
+
+@app.post("/listings/{listing_id}/image")
+async def upload_listing_image(
+    listing_id: int,
+    file: UploadFile = File(...),
+    seller_id: int = Depends(get_current_user_id),
+):
+    content = await file.read(MAX_IMAGE_BYTES + 1)
+    await file.close()
+    image, image_format = decode_listing_image(content)
+
+    extension = {"JPEG": "jpg", "PNG": "png", "WEBP": "webp"}[image_format]
+    filename = f"{uuid.uuid4().hex}.{extension}"
+    file_path = UPLOAD_DIR / filename
+    if image_format == "JPEG" and image.mode not in {"RGB", "L"}:
+        image = image.convert("RGB")
+    image.thumbnail((2048, 2048))
+    save_options = {"quality": 86, "method": 6} if image_format == "WEBP" else {"optimize": True}
+    try:
+        image.save(file_path, format=image_format, **save_options)
+        with engine.begin() as connection:
+            seller = connection.execute(
+                text("SELECT email, role FROM users WHERE id = :seller_id"),
+                {"seller_id": seller_id},
+            ).mappings().one_or_none()
+            if seller is None:
+                raise HTTPException(status_code=401, detail="User account no longer exists")
+            if seller["role"] != "seller":
+                raise HTTPException(status_code=403, detail="Seller account required")
+            listing = connection.execute(
+                text("SELECT seller_id, image_url FROM listings WHERE id = :listing_id"),
+                {"listing_id": listing_id},
+            ).mappings().one_or_none()
+            if listing is None or listing["seller_id"] != seller_id:
+                raise HTTPException(status_code=404, detail="Listing not found")
+            connection.execute(
+                text("""UPDATE listings SET image_url = :image_url, version = version + 1
+                       WHERE id = :listing_id AND seller_id = :seller_id"""),
+                {"image_url": f"/uploads/{filename}", "listing_id": listing_id, "seller_id": seller_id},
+            )
+            old_image_url = listing["image_url"]
+    except HTTPException:
+        file_path.unlink(missing_ok=True)
+        raise
+    except SQLAlchemyError as exc:
+        file_path.unlink(missing_ok=True)
+        logger.exception("Listing image upload failed: listing_id=%s seller_id=%s", listing_id, seller_id)
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
+
+    if old_image_url and old_image_url.startswith("/uploads/"):
+        (UPLOAD_DIR / Path(old_image_url).name).unlink(missing_ok=True)
+    logger.info("Listing image uploaded: listing_id=%s seller_id=%s email=%s format=%s bytes=%s",
+                listing_id, seller_id, seller["email"], image_format, len(content))
+    return {"listing_id": listing_id, "image_url": f"/uploads/{filename}"}
 
 @app.post("/reservations", status_code=201)
 def create_reservation(
@@ -664,9 +879,251 @@ def create_reservation(
         "expires_at": expires_at,
     }
 
+
+@app.get("/reservations/me")
+def list_my_reservations(
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    buyer_id: int = Depends(get_current_user_id),
+):
+    try:
+        with engine.connect() as connection:
+            buyer = connection.execute(
+                text("SELECT email, role FROM users WHERE id = :buyer_id"),
+                {"buyer_id": buyer_id},
+            ).mappings().one_or_none()
+        if buyer is None:
+            raise HTTPException(status_code=401, detail="User account no longer exists")
+        if buyer["role"] != "buyer":
+            raise HTTPException(status_code=403, detail="Buyer account required")
+
+        # Make overdue holds visible as expired and release their inventory before returning history.
+        expire_pending_reservations()
+        with engine.connect() as connection:
+            rows = connection.execute(
+                text("""SELECT r.id AS reservation_id, r.status, r.expires_at, r.created_at,
+                              l.id AS listing_id, l.title, l.image_url, l.price, l.item_condition,
+                              l.category_id, c.name AS category_name, u.name AS seller_name
+                       FROM reservations r
+                       JOIN listings l ON l.id = r.listing_id
+                       JOIN categories c ON c.id = l.category_id
+                       JOIN users u ON u.id = l.seller_id
+                       WHERE r.buyer_id = :buyer_id
+                       ORDER BY CASE r.status WHEN 'pending' THEN 0 WHEN 'confirmed' THEN 1
+                                WHEN 'expired' THEN 2 ELSE 3 END,
+                                r.created_at DESC, r.id DESC
+                       LIMIT :limit OFFSET :offset"""),
+                {"buyer_id": buyer_id, "limit": limit, "offset": offset},
+            ).mappings().all()
+    except HTTPException:
+        raise
+    except SQLAlchemyError as exc:
+        logger.exception("Reservation history lookup failed: buyer_id=%s email=%s",
+                         buyer_id, buyer["email"] if "buyer" in locals() and buyer else None)
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
+
+    logger.info("Reservation history retrieved: buyer_id=%s email=%s count=%s",
+                buyer_id, buyer["email"], len(rows))
+    return {"items": [dict(row) for row in rows], "limit": limit, "offset": offset}
+
+
+@app.post("/checkout/{reservation_id}")
+def checkout_reservation(
+    reservation_id: int,
+    buyer_id: int = Depends(get_current_user_id),
+):
+    buyer_email = None
+
+    try:
+        with engine.begin() as connection:
+            buyer = connection.execute(
+                text("SELECT email, role FROM users WHERE id = :buyer_id"),
+                {"buyer_id": buyer_id},
+            ).mappings().one_or_none()
+
+            if buyer is None:
+                raise HTTPException(status_code=401, detail="User account no longer exists")
+
+            buyer_email = buyer["email"]
+            if buyer["role"] != "buyer":
+                logger.warning(
+                    "Checkout denied: user_id=%s email=%s is not a buyer",
+                    buyer_id,
+                    buyer_email,
+                )
+                raise HTTPException(status_code=403, detail="Buyer account required")
+
+            reservation = connection.execute(
+                text(
+                    """
+                    SELECT id, buyer_id, listing_id, status,
+                           (expires_at <= UTC_TIMESTAMP()) AS is_expired
+                    FROM reservations
+                    WHERE id = :reservation_id
+                    """
+                ),
+                {"reservation_id": reservation_id},
+            ).mappings().one_or_none()
+
+            if reservation is None:
+                raise HTTPException(status_code=404, detail="Reservation not found")
+
+            if reservation["buyer_id"] != buyer_id:
+                logger.warning(
+                    "Checkout denied: reservation_id=%s buyer_id=%s email=%s is not owner",
+                    reservation_id,
+                    buyer_id,
+                    buyer_email,
+                )
+                raise HTTPException(status_code=403, detail="Reservation belongs to another buyer")
+
+            if reservation["status"] != "pending":
+                logger.warning(
+                    "Checkout conflict: reservation_id=%s status=%s email=%s",
+                    reservation_id,
+                    reservation["status"],
+                    buyer_email,
+                )
+                raise HTTPException(status_code=409, detail="Reservation is no longer pending")
+
+            if reservation["is_expired"]:
+                logger.warning(
+                    "Checkout conflict: reservation_id=%s expired email=%s",
+                    reservation_id,
+                    buyer_email,
+                )
+                raise HTTPException(status_code=409, detail="Reservation has expired")
+
+            result = connection.execute(
+                text(
+                    """
+                    UPDATE reservations
+                    SET status = 'confirmed'
+                    WHERE id = :reservation_id
+                      AND buyer_id = :buyer_id
+                      AND status = 'pending'
+                      AND expires_at > UTC_TIMESTAMP()
+                    """
+                ),
+                {
+                    "reservation_id": reservation_id,
+                    "buyer_id": buyer_id,
+                },
+            )
+
+            if result.rowcount != 1:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Reservation expired or was already processed",
+                )
+
+    except SQLAlchemyError as exc:
+        logger.exception(
+            "Checkout failed: reservation_id=%s buyer_id=%s email=%s",
+            reservation_id,
+            buyer_id,
+            buyer_email,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Database unavailable",
+        ) from exc
+
+    logger.info(
+        "Reservation checked out: reservation_id=%s buyer_id=%s email=%s",
+        reservation_id,
+        buyer_id,
+        buyer_email,
+    )
+    return {"reservation_id": reservation_id, "status": "confirmed"}
+
 @app.get("/health")
 def health_check():
     return {"status": "ok"}
+
+
+@app.get("/categories")
+def list_categories():
+    try:
+        with engine.connect() as connection:
+            categories = connection.execute(
+                text("SELECT id, name FROM categories ORDER BY name ASC")
+            ).mappings().all()
+    except SQLAlchemyError as exc:
+        logger.exception("Could not retrieve categories")
+        raise HTTPException(
+            status_code=503,
+            detail="Database unavailable",
+        ) from exc
+
+    return [dict(category) for category in categories]
+
+
+@app.get("/recommendations")
+def get_recommendations(user_id: int = Depends(get_current_user_id)):
+    try:
+        with engine.connect() as connection:
+            user = connection.execute(text("SELECT email FROM users WHERE id = :id"),
+                                      {"id": user_id}).mappings().one_or_none()
+        if user is None:
+            raise HTTPException(status_code=401, detail="User account no longer exists")
+        items = recommend_listings(user_id)
+    except SQLAlchemyError as exc:
+        logger.exception("Recommendation lookup failed: user_id=%s", user_id)
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
+    return {"items": items, "count": len(items)}
+
+
+@app.get("/saved-listings")
+def get_saved_listings(user_id: int = Depends(get_current_user_id)):
+    try:
+        with engine.connect() as connection:
+            rows = connection.execute(text("""SELECT l.id, l.title, l.description, l.image_url, l.price,
+                    l.item_condition, l.quantity, l.category_id, c.name AS category_name,
+                    l.seller_id, u.name AS seller_name, s.saved_at
+                FROM user_saves s JOIN listings l ON l.id = s.listing_id
+                JOIN categories c ON c.id = l.category_id JOIN users u ON u.id = l.seller_id
+                WHERE s.user_id = :user_id AND l.status = 'active' AND l.quantity > 0
+                ORDER BY s.saved_at DESC"""), {"user_id": user_id}).mappings().all()
+    except SQLAlchemyError as exc:
+        logger.exception("Saved listings lookup failed: user_id=%s", user_id)
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
+    return {"items": [dict(row) for row in rows]}
+
+
+@app.post("/listings/{listing_id}/save", status_code=201)
+def save_listing(listing_id: int, user_id: int = Depends(get_current_user_id)):
+    try:
+        with engine.begin() as connection:
+            user = connection.execute(text("SELECT email FROM users WHERE id = :id"),
+                                      {"id": user_id}).mappings().one_or_none()
+            if user is None:
+                raise HTTPException(status_code=401, detail="User account no longer exists")
+            listing = connection.execute(text("""SELECT id FROM listings WHERE id = :id
+                    AND status = 'active' AND quantity > 0"""), {"id": listing_id}).scalar_one_or_none()
+            if listing is None:
+                raise HTTPException(status_code=404, detail="Listing not found")
+            connection.execute(text("""INSERT INTO user_saves (user_id, listing_id)
+                    VALUES (:user_id, :listing_id) ON DUPLICATE KEY UPDATE saved_at = UTC_TIMESTAMP()"""),
+                    {"user_id": user_id, "listing_id": listing_id})
+    except HTTPException:
+        raise
+    except SQLAlchemyError as exc:
+        logger.exception("Could not save listing: user_id=%s listing_id=%s", user_id, listing_id)
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
+    logger.info("Listing saved: user_id=%s email=%s listing_id=%s", user_id, user["email"], listing_id)
+    return {"listing_id": listing_id, "saved": True}
+
+
+@app.delete("/listings/{listing_id}/save", status_code=204)
+def unsave_listing(listing_id: int, user_id: int = Depends(get_current_user_id)):
+    try:
+        with engine.begin() as connection:
+            connection.execute(text("DELETE FROM user_saves WHERE user_id = :user_id AND listing_id = :listing_id"),
+                              {"user_id": user_id, "listing_id": listing_id})
+    except SQLAlchemyError as exc:
+        logger.exception("Could not remove saved listing: user_id=%s listing_id=%s", user_id, listing_id)
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
 
 
 @app.get("/health/db")

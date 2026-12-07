@@ -25,19 +25,5 @@ npm run build
 
 The seeded performance and API integration evaluations are documented in [eval/README.md](eval/README.md).
 
-Run the browser journey tests against the local app after starting its API and database:
-
-```sh
-docker compose up -d --build
-cd frontend
-npm run test:e2e
-```
-
-The Playwright test starts Vite if it is not already running, creates clearly marked temporary
-seller and buyer accounts, tests photo upload, price filtering, recommendations, reservation, and
-checkout, then deactivates its temporary listings. Open the HTML report with `npx playwright show-report`.
-After repeated local runs, remove the generated test accounts and reservation history with:
-
-```sh
-docker compose exec -T db mysql -ucampus_user -pcampus_dev_password campus_marketplace < eval/cleanup_e2e_data.sql
-```
+GitHub Actions runs the backend unit tests on pushes and pull requests to `main` or `master`.
+Local backend tests and API/performance evaluations are documented in [eval/README.md](eval/README.md).

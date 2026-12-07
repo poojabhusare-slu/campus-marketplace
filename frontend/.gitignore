@@ -23,7 +23,7 @@ dist-ssr
 *.sln
 *.sw?
 
-# Playwright
+# Browser test output from earlier local runs
 /test-results/
 /playwright-report/
 /blob-report/

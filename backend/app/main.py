@@ -1,6 +1,8 @@
 import base64
+import asyncio
 import io
 import logging
+import os
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -17,7 +19,7 @@ from app.core.dependencies import get_current_user_id, get_optional_user_id
 from app.core.security import create_access_token, hash_password, verify_password
 from app.db import engine
 from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse
-from app.schemas.listings import ListingCreate, ListingUpdate
+from app.schemas.listings import DescribeRequest, ListingCreate, ListingUpdate
 from app.schemas.reservations import ReservationCreate
 from app.services.recommendations import recommend_listings
 from app.services.reservations import expire_pending_reservations
@@ -292,6 +294,77 @@ def search_listings(
         row.pop("preferred_price", None)
     next_cursor = base64.urlsafe_b64encode(str(offset + limit).encode()).decode() if has_more else None
     return {"items": items, "next_cursor": next_cursor}
+
+
+@app.post("/listings/describe")
+async def describe_listing(
+    request: DescribeRequest,
+    seller_id: int = Depends(get_current_user_id),
+):
+    try:
+        with engine.connect() as connection:
+            seller = connection.execute(
+                text("SELECT email, role FROM users WHERE id = :id"),
+                {"id": seller_id},
+            ).mappings().one_or_none()
+    except SQLAlchemyError as exc:
+        logger.exception("Description user lookup failed: user_id=%s", seller_id)
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
+    if seller is None:
+        raise HTTPException(status_code=401, detail="User account no longer exists")
+    if seller["role"] != "seller":
+        raise HTTPException(status_code=403, detail="Seller account required")
+
+    fallback = (
+        f"{request.title} is a {request.item_condition.lower()} "
+        f"{request.category} item in good usable condition. "
+        "Please message the seller to arrange a convenient campus pickup."
+    )
+    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    model = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
+    if not api_key:
+        logger.info(
+            "AI model skipped; returning fallback: user_id=%s email=%s reason=missing_api_key",
+            seller_id,
+            seller["email"],
+        )
+        return {"description": fallback, "used_fallback": True}
+
+    try:
+        from openai import AsyncOpenAI
+
+        client = AsyncOpenAI(api_key=api_key, timeout=2.5, max_retries=0)
+        response = await asyncio.wait_for(
+            client.responses.create(
+                model=model,
+                input=(
+                    "Write a factual, concise campus marketplace listing description, "
+                    "under 70 words. Do not invent specifications or condition details. "
+                    f"Title: {request.title}; category: {request.category}; "
+                    f"condition: {request.item_condition}. Return only the description."
+                ),
+            ),
+            timeout=2.8,
+        )
+        description = response.output_text.strip()
+        if not description:
+            raise ValueError("Empty model response")
+        logger.info(
+            "AI model used successfully: user_id=%s email=%s model=%s",
+            seller_id,
+            seller["email"],
+            model,
+        )
+        return {"description": description, "used_fallback": False}
+    except Exception as exc:
+        logger.warning(
+            "AI model not used; returning fallback: user_id=%s email=%s model=%s reason=%s",
+            seller_id,
+            seller["email"],
+            model,
+            type(exc).__name__,
+        )
+        return {"description": fallback, "used_fallback": True}
 
 
 @app.get("/listings/{listing_id}")

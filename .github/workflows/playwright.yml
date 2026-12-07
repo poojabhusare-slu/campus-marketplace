@@ -1,0 +1,49 @@
+name: Marketplace browser tests
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      JWT_SECRET_KEY: local-ci-only-signing-key
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Start database and API
+        run: docker compose up -d --build db backend
+      - name: Wait for MySQL and initialize schema
+        run: |
+          for attempt in $(seq 1 30); do
+            if docker compose exec -T db mysqladmin ping -h 127.0.0.1 -uroot -proot_dev_password --silent; then
+              break
+            fi
+            sleep 2
+          done
+          docker compose exec -T db mysql -ucampus_user -pcampus_dev_password campus_marketplace < database/schema.sql
+          docker compose exec -T db mysql -ucampus_user -pcampus_dev_password campus_marketplace < database/seed.sql
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Install Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Run marketplace E2E test
+        working-directory: frontend
+        run: npm run test:e2e
+      - name: Upload Playwright report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: frontend/playwright-report/
+          retention-days: 30

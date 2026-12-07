@@ -18,6 +18,7 @@ CREATE TABLE listings (
     category_id BIGINT UNSIGNED NOT NULL,
     title VARCHAR(200) NOT NULL,
     description TEXT NOT NULL,
+    image_url VARCHAR(500) NULL,
     item_condition VARCHAR(40) NOT NULL,
     price DECIMAL(10, 2) NOT NULL,
     quantity INT UNSIGNED NOT NULL DEFAULT 1,
@@ -30,7 +31,8 @@ CREATE TABLE listings (
         FOREIGN KEY (seller_id) REFERENCES users(id),
     CONSTRAINT fk_listings_category
         FOREIGN KEY (category_id) REFERENCES categories(id),
-    CONSTRAINT chk_listings_price CHECK (price > 0)
+    CONSTRAINT chk_listings_price CHECK (price > 0),
+    FULLTEXT KEY ft_listings_search (title, description)
 );
 
 CREATE TABLE reservations (
@@ -48,4 +50,29 @@ CREATE TABLE reservations (
     CONSTRAINT uq_reservations_buyer_listing
         UNIQUE (buyer_id, listing_id),
     INDEX idx_reservations_expiry (status, expires_at)
+);
+
+CREATE TABLE user_views (
+    user_id BIGINT UNSIGNED NOT NULL,
+    listing_id BIGINT UNSIGNED NOT NULL,
+    price_at_view DECIMAL(10, 2) NOT NULL,
+    viewed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, listing_id),
+    INDEX idx_user_views_listing (listing_id),
+    CONSTRAINT fk_user_views_user
+        FOREIGN KEY (user_id) REFERENCES users(id),
+    CONSTRAINT fk_user_views_listing
+        FOREIGN KEY (listing_id) REFERENCES listings(id)
+);
+
+CREATE TABLE user_saves (
+    user_id BIGINT UNSIGNED NOT NULL,
+    listing_id BIGINT UNSIGNED NOT NULL,
+    saved_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, listing_id),
+    INDEX idx_user_saves_listing (listing_id),
+    CONSTRAINT fk_user_saves_user
+        FOREIGN KEY (user_id) REFERENCES users(id),
+    CONSTRAINT fk_user_saves_listing
+        FOREIGN KEY (listing_id) REFERENCES listings(id)
 );

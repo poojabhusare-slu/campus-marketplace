@@ -1,5 +1,7 @@
 .DS_Store
 backend/.venv/
+backend/uploads/*
+!backend/uploads/.gitkeep
 __pycache__/
 *.py[cod]
 .env

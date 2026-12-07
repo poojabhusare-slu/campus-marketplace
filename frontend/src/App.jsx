@@ -1,121 +1,757 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { apiAssetUrl, apiRequest } from './api/client'
 import './App.css'
 
-function App() {
-  const [count, setCount] = useState(0)
+const PAGE_SIZE = 12
+const categoryArt = {
+  Textbooks: '📚',
+  Electronics: '🎧',
+  Furniture: '🪑',
+  Other: '✦',
+}
+
+const emptyListingForm = {
+  title: '',
+  description: '',
+  item_condition: 'Good',
+  category_id: '',
+  price: '',
+  quantity: '1',
+}
+
+function money(value) {
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    maximumFractionDigits: 2,
+  }).format(Number(value))
+}
+
+function ImagePicker({ imageUrl, onSelect }) {
+  const [preview, setPreview] = useState(() => imageUrl ? apiAssetUrl(imageUrl) : '')
+
+  useEffect(() => {
+    if (!preview.startsWith('blob:')) return undefined
+    return () => URL.revokeObjectURL(preview)
+  }, [preview])
+
+  function handleChange(event) {
+    const file = event.target.files?.[0] || null
+    onSelect(file)
+    setPreview(file ? URL.createObjectURL(file) : (imageUrl ? apiAssetUrl(imageUrl) : ''))
+  }
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.jsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
+    <div className="image-picker">
+      <label className="image-picker-label">
+        Item photo
+        <input type="file" accept="image/jpeg,image/png,image/webp" onChange={handleChange} />
+        <span>JPEG, PNG, or WebP. Up to 5 MB.</span>
+      </label>
+      {preview && <img className="image-picker-preview" src={preview} alt="Selected item preview" />}
+    </div>
+  )
+}
 
-      <div className="ticks"></div>
+function App() {
+  const [items, setItems] = useState([])
+  const [categories, setCategories] = useState([])
+  const [hasMore, setHasMore] = useState(false)
+  const [nextCursor, setNextCursor] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [loadError, setLoadError] = useState('')
+  const [query, setQuery] = useState('')
+  const [activeCategory, setActiveCategory] = useState('All items')
+  const [minPrice, setMinPrice] = useState('')
+  const [maxPrice, setMaxPrice] = useState('')
+  const [currentUser, setCurrentUser] = useState(null)
+  const [authOpen, setAuthOpen] = useState(false)
+  const [authMode, setAuthMode] = useState('login')
+  const [authError, setAuthError] = useState('')
+  const [authBusy, setAuthBusy] = useState(false)
+  const [listingOpen, setListingOpen] = useState(false)
+  const [listingBusy, setListingBusy] = useState(false)
+  const [listingError, setListingError] = useState('')
+  const [listingForm, setListingForm] = useState(emptyListingForm)
+  const [listingImage, setListingImage] = useState(null)
+  const [editingListingId, setEditingListingId] = useState(null)
+  const [selectedListing, setSelectedListing] = useState(null)
+  const [recommendations, setRecommendations] = useState([])
+  const [recommendationsBusy, setRecommendationsBusy] = useState(false)
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [reservation, setReservation] = useState(null)
+  const [checkoutBusy, setCheckoutBusy] = useState(false)
+  const [reservationsOpen, setReservationsOpen] = useState(false)
+  const [reservations, setReservations] = useState([])
+  const [reservationsBusy, setReservationsBusy] = useState(false)
+  const [reservationsError, setReservationsError] = useState('')
+  const [notice, setNotice] = useState('')
 
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
+  const loadListings = useCallback(async (cursor = null, append = false) => {
+    if (append) setLoadingMore(true)
+    else setLoading(true)
+    setLoadError('')
 
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
+    try {
+      const params = new URLSearchParams({ limit: String(PAGE_SIZE) })
+      params.set('q', query.trim())
+      if (activeCategory !== 'All items') {
+        const category = categories.find((item) => item.name === activeCategory)
+        if (category) params.set('category_id', String(category.id))
+      }
+      if (minPrice !== '') params.set('min_price', minPrice)
+      if (maxPrice !== '') params.set('max_price', maxPrice)
+      if (cursor) params.set('cursor', cursor)
+      const result = await apiRequest(`/listings/search?${params.toString()}`)
+      setItems((previous) => append ? [...previous, ...result.items] : result.items)
+      setNextCursor(result.next_cursor)
+      setHasMore(Boolean(result.next_cursor))
+    } catch (error) {
+      setLoadError(error.message)
+    } finally {
+      setLoading(false)
+      setLoadingMore(false)
+    }
+  }, [query, activeCategory, categories, minPrice, maxPrice])
+
+  useEffect(() => {
+    let active = true
+
+    apiRequest('/categories')
+      .then((result) => { if (active) setCategories(result) })
+      .catch((error) => { if (active) setLoadError(error.message) })
+
+    const token = localStorage.getItem('campus_marketplace_token')
+    if (token) {
+      apiRequest('/auth/me')
+        .then((profile) => { if (active) setCurrentUser(profile) })
+        .catch(() => {
+          if (active) {
+            localStorage.removeItem('campus_marketplace_token')
+            setCurrentUser(null)
+          }
+        })
+    }
+
+    return () => { active = false }
+  }, [])
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => loadListings(), 180)
+    return () => window.clearTimeout(timer)
+  }, [loadListings])
+
+  useEffect(() => {
+    if (!notice) return undefined
+    const timer = window.setTimeout(() => setNotice(''), 3600)
+    return () => window.clearTimeout(timer)
+  }, [notice])
+
+  const filteredItems = useMemo(() => {
+    const normalizedQuery = query.trim().toLowerCase()
+    return items.filter((item) => {
+      const matchesCategory = activeCategory === 'All items'
+        || item.category_name === activeCategory
+      const matchesMinPrice = minPrice === '' || Number(item.price) >= Number(minPrice)
+      const matchesMaxPrice = maxPrice === '' || Number(item.price) <= Number(maxPrice)
+      const searchableText = `${item.title} ${item.description} ${item.category_name} ${item.seller_name}`.toLowerCase()
+      return matchesCategory && matchesMinPrice && matchesMaxPrice
+        && (!normalizedQuery || searchableText.includes(normalizedQuery))
+    })
+  }, [items, query, activeCategory, minPrice, maxPrice])
+
+  async function loadRecommendations() {
+    setRecommendationsBusy(true)
+    try {
+      const result = await apiRequest('/recommendations')
+      setRecommendations(result.items)
+    } catch {
+      setRecommendations([])
+    } finally {
+      setRecommendationsBusy(false)
+    }
+  }
+
+  async function openListing(listingId) {
+    setSelectedListing(null)
+    setRecommendations([])
+    setDetailLoading(true)
+    try {
+      const listing = await apiRequest(`/listings/${listingId}`)
+      setSelectedListing(listing)
+      if (currentUser?.role === 'buyer') await loadRecommendations()
+    } catch (error) {
+      setNotice(error.message)
+    } finally {
+      setDetailLoading(false)
+    }
+  }
+
+  function openLogin() {
+    setAuthMode('login')
+    setAuthError('')
+    setAuthOpen(true)
+  }
+
+  async function handleAuthSubmit(event) {
+    event.preventDefault()
+    setAuthBusy(true)
+    setAuthError('')
+    const formData = new FormData(event.currentTarget)
+    const email = String(formData.get('email')).trim().toLowerCase()
+    const password = String(formData.get('password'))
+
+    try {
+      if (authMode === 'register') {
+        await apiRequest('/auth/register', {
+          method: 'POST',
+          body: JSON.stringify({
+            email,
+            password,
+            name: String(formData.get('name')).trim(),
+            role: String(formData.get('role')),
+          }),
+        })
+      }
+
+      const tokenResult = await apiRequest('/auth/token', {
+        method: 'POST',
+        body: JSON.stringify({ email, password }),
+      })
+      localStorage.setItem('campus_marketplace_token', tokenResult.access_token)
+      const profile = await apiRequest('/auth/me')
+      setCurrentUser(profile)
+      setAuthOpen(false)
+      setNotice(`Welcome, ${profile.name.split(' ')[0]}`)
+      if (profile.role === 'buyer' && selectedListing) await loadRecommendations()
+    } catch (error) {
+      setAuthError(error.message)
+    } finally {
+      setAuthBusy(false)
+    }
+  }
+
+  function logout() {
+    localStorage.removeItem('campus_marketplace_token')
+    setCurrentUser(null)
+    setRecommendations([])
+    setReservation(null)
+    setReservationsOpen(false)
+    setReservations([])
+    setNotice('You have signed out')
+  }
+
+  async function openReservations() {
+    setSelectedListing(null)
+    setReservationsOpen(true)
+    setReservationsBusy(true)
+    setReservationsError('')
+    try {
+      const result = await apiRequest('/reservations/me')
+      setReservations(result.items)
+    } catch (error) {
+      setReservationsError(error.message)
+    } finally {
+      setReservationsBusy(false)
+    }
+  }
+
+  function openNewListing() {
+    if (!currentUser) {
+      openLogin()
+      setNotice('Sign in as a seller to post an item')
+      return
+    }
+    if (currentUser.role !== 'seller') {
+      setNotice('This account is set up as a buyer. Sign in with a seller account to post.')
+      return
+    }
+    setEditingListingId(null)
+    setListingForm(emptyListingForm)
+    setListingImage(null)
+    setListingError('')
+    setListingOpen(true)
+  }
+
+  function openEditListing() {
+    if (!selectedListing) return
+    setEditingListingId(selectedListing.id)
+    setListingForm({
+      title: selectedListing.title,
+      description: selectedListing.description,
+      item_condition: selectedListing.item_condition,
+      category_id: String(selectedListing.category_id),
+      price: String(selectedListing.price),
+      quantity: String(selectedListing.quantity),
+    })
+    setListingError('')
+    setListingImage(null)
+    setListingOpen(true)
+  }
+
+  function selectListingImage(file) {
+    if (file && file.size > 5 * 1024 * 1024) {
+      setListingError('Choose an image that is 5 MB or smaller.')
+      setListingImage(null)
+      return
+    }
+    setListingImage(file)
+    setListingError('')
+  }
+
+  async function handleListingSubmit(event) {
+    event.preventDefault()
+    setListingBusy(true)
+    setListingError('')
+    const payload = {
+      ...listingForm,
+      category_id: Number(listingForm.category_id),
+      price: Number(listingForm.price),
+      quantity: Number(listingForm.quantity),
+    }
+
+    let listingWasSaved = false
+    try {
+      let listingId = editingListingId
+      if (editingListingId) {
+        await apiRequest(`/listings/${editingListingId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        })
+        listingWasSaved = true
+        setNotice('Listing updated')
+      } else {
+        const created = await apiRequest('/listings', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        })
+        listingId = created.listing_id
+        listingWasSaved = true
+        setEditingListingId(listingId)
+        setNotice('Your listing is live')
+      }
+      if (listingImage) {
+        const imageData = new FormData()
+        imageData.append('file', listingImage)
+        await apiRequest(`/listings/${listingId}/image`, { method: 'POST', body: imageData })
+      }
+      setListingOpen(false)
+      setListingImage(null)
+      await loadListings()
+      if (editingListingId) await openListing(editingListingId)
+    } catch (error) {
+      setListingError(listingWasSaved
+        ? `Listing saved, but the photo could not be uploaded: ${error.message}`
+        : error.message)
+    } finally {
+      setListingBusy(false)
+    }
+  }
+
+  async function deactivateListing() {
+    if (!selectedListing || !window.confirm('Remove this listing from the marketplace?')) return
+    try {
+      await apiRequest(`/listings/${selectedListing.id}`, { method: 'DELETE' })
+      setSelectedListing(null)
+      await loadListings()
+      setNotice('Listing removed from the marketplace')
+    } catch (error) {
+      setNotice(error.message)
+    }
+  }
+
+  async function reserveSelectedListing() {
+    if (!selectedListing) return
+    if (!currentUser) {
+      openLogin()
+      setNotice('Sign in as a buyer to reserve this item')
+      return
+    }
+    if (currentUser.role !== 'buyer') {
+      setNotice('This account is set up as a seller. Sign in with a buyer account to reserve.')
+      return
+    }
+
+    try {
+      const result = await apiRequest('/reservations', {
+        method: 'POST',
+        body: JSON.stringify({ listing_id: selectedListing.id }),
+      })
+      setReservation({ ...result, listing_id: selectedListing.id })
+      setSelectedListing((current) => current && ({
+        ...current,
+        quantity: Math.max(0, Number(current.quantity) - 1),
+      }))
+      setNotice('Item reserved for 15 minutes')
+      await loadListings()
+    } catch (error) {
+      if (error.status === 409) {
+        setSelectedListing(null)
+        setReservation(null)
+        await loadListings()
+        setNotice(error.message.toLowerCase().includes('already have a reservation')
+          ? 'You already have a reservation for this item. Check My reservations for its status.'
+          : 'Another buyer got this item first. It is no longer available to reserve.')
+      } else {
+        setNotice(error.message)
+      }
+    }
+  }
+
+  async function checkoutReservation(reservationToCheckout = reservation) {
+    if (!reservationToCheckout) return
+    setCheckoutBusy(true)
+    try {
+      const result = await apiRequest(`/checkout/${reservationToCheckout.reservation_id}`, {
+        method: 'POST',
+      })
+      setReservation((current) => current?.reservation_id === result.reservation_id
+        ? { ...current, ...result }
+        : current)
+      setReservations((current) => current.map((item) => item.reservation_id === result.reservation_id
+        ? { ...item, ...result }
+        : item))
+      setNotice('Reservation confirmed')
+    } catch (error) {
+      if (error.status === 409) {
+        setNotice('This hold has expired or was already processed. Refresh My reservations to see its status.')
+        if (reservationsOpen) await openReservations()
+      } else {
+        setNotice(error.message)
+      }
+    } finally {
+      setCheckoutBusy(false)
+    }
+  }
+
+  const isOwner = currentUser && selectedListing?.seller_id === currentUser.id
+  const selectedReservation = reservation?.listing_id === selectedListing?.id ? reservation : null
+
+  return (
+    <div className="app-shell">
+      <header className="site-header">
+        <a className="brand" href="#top" aria-label="Billiken Market home">
+          <span className="brand-mark">B</span>
+          <span>billiken<span className="brand-light">market</span></span>
+        </a>
+        <nav className="main-nav" aria-label="Main navigation">
+          <a className="nav-link active" href="#browse">Browse</a>
+          <a className="nav-link" href="#how-it-works">How it works</a>
+        </nav>
+        <div className="header-actions">
+          {currentUser?.role === 'seller' && (
+            <button className="button button-outline post-button" onClick={openNewListing}>
+              <span aria-hidden="true">＋</span> Post an item
+            </button>
+          )}
+          {currentUser ? (
+            <div className="account-menu">
+              <span className="account-name"><span className="account-dot" />{currentUser.name}</span>
+              {currentUser.role === 'buyer' && <button className="text-button" onClick={openReservations}>My reservations</button>}
+              <button className="text-button" onClick={logout}>Sign out</button>
+            </div>
+          ) : (
+            <button className="button button-dark" onClick={openLogin}>Sign in</button>
+          )}
+        </div>
+      </header>
+
+      <main id="top">
+        <section className="hero-section">
+          <div className="hero-copy">
+            <span className="eyebrow"><span className="eyebrow-dot" /> THE SLU COMMUNITY MARKETPLACE</span>
+            <h1>Good finds.<br /><em>Close to campus.</em></h1>
+            <p>Buy, sell, and pass along the things that make student life a little easier.</p>
+            <form className="search-bar" onSubmit={(event) => event.preventDefault()} role="search">
+              <span className="search-icon" aria-hidden="true">⌕</span>
+              <input
+                aria-label="Search listings"
+                placeholder="Search textbooks, furniture, electronics..."
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+              {query && <button type="button" className="clear-search" onClick={() => setQuery('')}>Clear</button>}
+              <button type="submit" className="search-submit" aria-label="Search">→</button>
+            </form>
+            <div className="hero-note"><span className="shield-icon">✓</span> Made for Billikens, right here in St. Louis</div>
+          </div>
+          <div className="hero-art" aria-hidden="true">
+            <div className="hero-sun" />
+            <div className="hero-orbit orbit-one" />
+            <div className="hero-orbit orbit-two" />
+            <div className="hero-book book-back"><span>ECON<br />2040</span></div>
+            <div className="hero-book book-front"><span>THE<br />GOOD<br />STUFF</span><i>✦</i></div>
+            <div className="hero-cup">☕</div>
+            <div className="art-caption"><span>GOOD THINGS<br />GET PASSED ON</span><b>01 / 04</b></div>
+          </div>
+          <div className="hero-index">A BETTER WAY TO FIND YOUR NEXT FAVORITE THING <span>↘</span></div>
+        </section>
+
+        <section className="market-section" id="browse">
+          <div className="section-heading">
+            <div>
+              <span className="eyebrow eyebrow-muted">THE MARKETPLACE</span>
+              <h2>Find your next <em>favorite.</em></h2>
+            </div>
+            <div className="results-count">{filteredItems.length} {filteredItems.length === 1 ? 'item' : 'items'} shown</div>
+          </div>
+
+          <div className="browse-toolbar">
+            <div className="category-tabs" role="tablist" aria-label="Filter by category">
+              {['All items', ...categories.map((category) => category.name)].map((category) => (
+                <button
+                  className={`category-tab ${activeCategory === category ? 'selected' : ''}`}
+                  key={category}
+                  onClick={() => setActiveCategory(category)}
+                  role="tab"
+                  aria-selected={activeCategory === category}
+                >
+                  {category === 'All items' ? 'Everything' : category}
+                </button>
+              ))}
+            </div>
+            <div className="price-filters" aria-label="Filter by price">
+              <label>Min $<input aria-label="Minimum price" type="number" min="0" step="0.01" value={minPrice} onChange={(event) => setMinPrice(event.target.value)} /></label>
+              <label>Max $<input aria-label="Maximum price" type="number" min="0" step="0.01" value={maxPrice} onChange={(event) => setMaxPrice(event.target.value)} /></label>
+            </div>
+            {currentUser?.role === 'seller' && (
+              <button className="button button-accent desktop-post" onClick={openNewListing}>＋ Post an item</button>
+            )}
+          </div>
+
+          {loadError && <div className="inline-alert" role="alert">{loadError}</div>}
+          {loading ? (
+            <div className="loading-state"><span className="spinner" /> Finding good things...</div>
+          ) : filteredItems.length === 0 ? (
+            <div className="empty-state">
+              <div className="empty-icon">✦</div>
+              <h3>{query || activeCategory !== 'All items' || minPrice || maxPrice ? 'No matches just yet' : 'The shelves are waiting'}</h3>
+              <p>{query || activeCategory !== 'All items' || minPrice || maxPrice ? 'Try another search or adjust your filters.' : 'New campus finds will show up here as sellers post them.'}</p>
+              {(query || activeCategory !== 'All items' || minPrice || maxPrice) && (
+                <button className="button button-outline" onClick={() => { setQuery(''); setActiveCategory('All items'); setMinPrice(''); setMaxPrice('') }}>Clear filters</button>
+              )}
+            </div>
+          ) : (
+            <div className="listing-grid">
+              {filteredItems.map((item, index) => (
+                <article className="listing-card" key={item.id} style={{ '--card-delay': `${index * 45}ms` }}>
+                  <button className={`card-art art-${item.category_name?.toLowerCase().replace(/\s+/g, '-') || 'other'} ${item.image_url ? 'has-image' : ''}`} onClick={() => openListing(item.id)} aria-label={`View ${item.title}`}>
+                    {item.image_url ? <img className="listing-photo" src={apiAssetUrl(item.image_url)} alt={item.title} /> : <>
+                      <span className="art-shape shape-a" />
+                      <span className="art-shape shape-b" />
+                      <span className="item-emoji" aria-hidden="true">{categoryArt[item.category_name] || '✦'}</span>
+                    </>}
+                    <span className="condition-chip">{item.item_condition}</span>
+                    <span className="card-arrow" aria-hidden="true">↗</span>
+                  </button>
+                  <div className="card-content">
+                    <div className="card-kicker"><span>{item.category_name}</span><span className="stock-note">{item.quantity} available</span></div>
+                    <button className="card-title" onClick={() => openListing(item.id)}>{item.title}</button>
+                    <p className="card-description">{item.description}</p>
+                    <div className="card-bottom">
+                      <strong className="price">{money(item.price)}</strong>
+                      <span className="seller-mini"><span className="seller-avatar">{item.seller_name?.charAt(0) || 'S'}</span>{item.seller_name}</span>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+
+          {!loading && hasMore && (
+            <div className="load-more-wrap">
+              <button className="button button-outline load-more" onClick={() => loadListings(nextCursor, true)} disabled={loadingMore}>
+                {loadingMore ? 'Loading...' : 'Load more items'} <span aria-hidden="true">↓</span>
+              </button>
+            </div>
+          )}
+        </section>
+
+        <section className="how-section" id="how-it-works">
+          <div className="how-intro">
+            <span className="eyebrow eyebrow-light">SIMPLE BY DESIGN</span>
+            <h2>Campus life is<br />better <em>shared.</em></h2>
+            <p>Good stuff finds a new home, and your next semester gets a little easier.</p>
+          </div>
+          <div className="how-steps">
+            <div className="how-step"><span className="step-number">01</span><div><h3>Find your thing</h3><p>Browse real listings from the SLU community.</p></div><span className="step-symbol">⌕</span></div>
+            <div className="how-step"><span className="step-number">02</span><div><h3>Reserve it</h3><p>Hold an item while you arrange a campus pickup.</p></div><span className="step-symbol">↗</span></div>
+            <div className="how-step"><span className="step-number">03</span><div><h3>Pass it on</h3><p>List what you no longer need and make a Billiken's day.</p></div><span className="step-symbol">✳</span></div>
+          </div>
+        </section>
+      </main>
+
+      <footer className="site-footer">
+        <a className="brand footer-brand" href="#top"><span className="brand-mark">B</span><span>billiken<span className="brand-light">market</span></span></a>
+        <span>A little more campus. A lot less waste.</span>
+        <span>Made for the SLU community <b>✦</b></span>
+      </footer>
+
+      {notice && <div className="toast" role="status">{notice}<button onClick={() => setNotice('')} aria-label="Dismiss">×</button></div>}
+
+      {(authOpen || listingOpen || selectedListing || detailLoading || reservationsOpen) && (
+        <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) { setAuthOpen(false); setListingOpen(false); setSelectedListing(null); setReservationsOpen(false) } }}>
+          {authOpen && (
+            <section className="modal auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+              <button className="modal-close" onClick={() => setAuthOpen(false)} aria-label="Close">×</button>
+              <span className="eyebrow eyebrow-muted">{authMode === 'login' ? 'WELCOME BACK' : 'JOIN THE COMMUNITY'}</span>
+              <h2 id="auth-title">{authMode === 'login' ? 'Good to see you.' : 'Make room for good finds.'}</h2>
+              <p className="modal-lede">{authMode === 'login' ? 'Sign in to reserve an item or manage your listings.' : 'Create your Billiken Market account.'}</p>
+              <form className="stack-form" onSubmit={handleAuthSubmit}>
+                {authMode === 'register' && <label>Your name<input name="name" required minLength="1" maxLength="120" autoComplete="name" /></label>}
+                <label>SLU email<input name="email" type="email" required autoComplete="email" placeholder="you@slu.edu" /></label>
+                <label>Password<input name="password" type="password" required minLength="8" maxLength="72" autoComplete={authMode === 'login' ? 'current-password' : 'new-password'} /></label>
+                {authMode === 'register' && (
+                  <label>Account type<select name="role" defaultValue="buyer"><option value="buyer">Buyer</option><option value="seller">Seller</option></select></label>
+                )}
+                {authError && <div className="form-error" role="alert">{authError}</div>}
+                <button className="button button-dark button-full" disabled={authBusy}>{authBusy ? 'Please wait...' : authMode === 'login' ? 'Sign in' : 'Create account'}</button>
+              </form>
+              <p className="switch-auth">{authMode === 'login' ? 'New to Billiken Market?' : 'Already have an account?'}{' '}
+                <button className="text-button" onClick={() => { setAuthMode(authMode === 'login' ? 'register' : 'login'); setAuthError('') }}>{authMode === 'login' ? 'Create an account' : 'Sign in'}</button>
+              </p>
+            </section>
+          )}
+
+          {listingOpen && (
+            <section className="modal listing-modal" role="dialog" aria-modal="true" aria-labelledby="listing-form-title">
+              <button className="modal-close" onClick={() => setListingOpen(false)} aria-label="Close">×</button>
+              <span className="eyebrow eyebrow-muted">SELL ON CAMPUS</span>
+              <h2 id="listing-form-title">{editingListingId ? 'Edit your listing' : 'Give it a new home.'}</h2>
+              <p className="modal-lede">A few details are all another Billiken needs.</p>
+              <form className="stack-form" onSubmit={handleListingSubmit}>
+                <label>Item title<input value={listingForm.title} onChange={(event) => setListingForm({ ...listingForm, title: event.target.value })} required minLength="3" maxLength="200" /></label>
+                <ImagePicker imageUrl={editingListingId ? selectedListing?.image_url : null} onSelect={selectListingImage} />
+                <label>Description<textarea value={listingForm.description} onChange={(event) => setListingForm({ ...listingForm, description: event.target.value })} required rows="3" /></label>
+                <div className="form-row">
+                  <label>Category<select value={listingForm.category_id} onChange={(event) => setListingForm({ ...listingForm, category_id: event.target.value })} required>
+                    <option value="" disabled>Choose one</option>
+                    {categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+                  </select></label>
+                  <label>Condition<select value={listingForm.item_condition} onChange={(event) => setListingForm({ ...listingForm, item_condition: event.target.value })} required>
+                    {['New', 'Like new', 'Good', 'Fair', 'Well loved'].map((condition) => <option key={condition}>{condition}</option>)}
+                  </select></label>
+                </div>
+                <div className="form-row">
+                  <label>Price (USD)<input type="number" value={listingForm.price} onChange={(event) => setListingForm({ ...listingForm, price: event.target.value })} required min="0.01" step="0.01" /></label>
+                  <label>Quantity<input type="number" value={listingForm.quantity} onChange={(event) => setListingForm({ ...listingForm, quantity: event.target.value })} required min="1" step="1" /></label>
+                </div>
+                {listingError && <div className="form-error" role="alert">{listingError}</div>}
+                <button className="button button-dark button-full" disabled={listingBusy || categories.length === 0}>
+                  {listingBusy ? 'Saving...' : editingListingId ? 'Save changes' : 'Publish listing'}
+                </button>
+              </form>
+            </section>
+          )}
+
+          {reservationsOpen && (
+            <section className="modal reservations-modal" role="dialog" aria-modal="true" aria-labelledby="reservations-title">
+              <button className="modal-close" onClick={() => setReservationsOpen(false)} aria-label="Close reservations">×</button>
+              <span className="eyebrow eyebrow-muted">YOUR BUYER ACTIVITY</span>
+              <h2 id="reservations-title">My reservations</h2>
+              <p className="modal-lede">See your current holds and past reservations.</p>
+              {reservationsError && <div className="form-error" role="alert">{reservationsError}</div>}
+              {reservationsBusy ? (
+                <div className="loading-state"><span className="spinner" /> Loading reservations...</div>
+              ) : reservations.length === 0 ? (
+                <div className="empty-state reservations-empty">
+                  <div className="empty-icon">✦</div>
+                  <h3>No reservations yet</h3>
+                  <p>Items you reserve will appear here.</p>
+                </div>
+              ) : (
+                <div className="reservation-history-list">
+                  {reservations.map((item) => (
+                    <article className="reservation-history-item" key={item.reservation_id}>
+                      <div className="reservation-history-art">
+                        {item.image_url
+                          ? <img src={apiAssetUrl(item.image_url)} alt="" />
+                          : <span aria-hidden="true">{categoryArt[item.category_name] || '✦'}</span>}
+                      </div>
+                      <div className="reservation-history-copy">
+                        <span className={`reservation-status status-${item.status}`}>{item.status}</span>
+                        <h3>{item.title}</h3>
+                        <p>{item.category_name} · {money(item.price)} · Seller: {item.seller_name}</p>
+                        <span className="reservation-history-note">
+                          {item.status === 'pending'
+                            ? `Hold expires ${new Date(`${item.expires_at}Z`).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`
+                            : item.status === 'confirmed'
+                              ? 'Confirmed. Arrange campus pickup with the seller.'
+                              : item.status === 'expired'
+                                ? 'The hold expired and the item was returned to the marketplace.'
+                                : 'This reservation is no longer active.'}
+                        </span>
+                      </div>
+                      {item.status === 'pending' && (
+                        <button className="button button-accent" onClick={() => checkoutReservation(item)} disabled={checkoutBusy}>
+                          {checkoutBusy ? 'Confirming...' : 'Confirm pickup'}
+                        </button>
+                      )}
+                    </article>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {(selectedListing || detailLoading) && !authOpen && !listingOpen && (
+            <section className="modal detail-modal" role="dialog" aria-modal="true" aria-labelledby="detail-title">
+              <button className="modal-close" onClick={() => { setSelectedListing(null); setReservation(null) }} aria-label="Close">×</button>
+              {detailLoading || !selectedListing ? <div className="loading-state"><span className="spinner" /> Loading item...</div> : (
+                <>
+                  <div className={`detail-art art-${selectedListing.category_name?.toLowerCase().replace(/\s+/g, '-') || 'other'} ${selectedListing.image_url ? 'has-image' : ''}`}>
+                    {selectedListing.image_url ? <img className="detail-photo" src={apiAssetUrl(selectedListing.image_url)} alt={selectedListing.title} /> : <>
+                      <span className="art-shape shape-a" /><span className="art-shape shape-b" />
+                      <span className="detail-emoji" aria-hidden="true">{categoryArt[selectedListing.category_name] || '✦'}</span>
+                    </>}
+                  </div>
+                  <div className="detail-content">
+                    <div className="card-kicker"><span>{selectedListing.category_name}</span><span>{selectedListing.item_condition}</span></div>
+                    <h2 id="detail-title">{selectedListing.title}</h2>
+                    <strong className="detail-price">{money(selectedListing.price)}</strong>
+                    <p className="detail-description">{selectedListing.description}</p>
+                    <div className="detail-seller"><span className="seller-avatar large">{selectedListing.seller_name?.charAt(0) || 'S'}</span><div><b>{selectedListing.seller_name}</b><span>SLU community seller</span></div><span className="detail-stock">{selectedListing.quantity} available</span></div>
+
+                    {selectedReservation && (
+                      <div className="reservation-box">
+                        <div><span className="reservation-check">✓</span><div><b>{selectedReservation.status === 'confirmed' ? 'Reservation confirmed' : 'Held for you'}</b><span>{selectedReservation.status === 'pending' ? `Until ${new Date(`${selectedReservation.expires_at}Z`).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : 'Arrange campus pickup with the seller.'}</span></div></div>
+                        {selectedReservation.status === 'pending' && <button className="button button-accent" onClick={() => checkoutReservation()} disabled={checkoutBusy}>{checkoutBusy ? 'Confirming...' : 'Confirm pickup'}</button>}
+                      </div>
+                    )}
+
+                    {isOwner ? (
+                      <div className="detail-actions"><button className="button button-dark" onClick={openEditListing}>Edit listing</button><button className="button button-outline danger-button" onClick={deactivateListing}>Remove listing</button></div>
+                    ) : !selectedReservation && currentUser?.role === 'buyer' && (
+                      <button className="button button-accent button-full" onClick={reserveSelectedListing}>Reserve this item <span>→</span></button>
+                    )}
+                    {!currentUser && <button className="button button-accent button-full" onClick={reserveSelectedListing}>Sign in to reserve <span>→</span></button>}
+                    {currentUser?.role === 'seller' && !isOwner && <p className="seller-note">Sign in with a buyer account to reserve an item.</p>}
+                    <p className="pickup-note"><span>✦</span> No payment is collected here. Arrange pickup directly on campus.</p>
+                    {currentUser?.role === 'buyer' && (
+                      <section className="recommendation-section" aria-label="Recommended listings">
+                        <div className="recommendation-heading"><h3>Recommended for you</h3><span>Based on items you viewed</span></div>
+                        {recommendationsBusy ? <p className="recommendation-empty">Finding similar items...</p> : recommendations.length === 0 ? (
+                          <p className="recommendation-empty">View more listings to get personalized picks.</p>
+                        ) : (
+                          <div className="recommendation-grid">
+                            {recommendations.slice(0, 5).map((item) => (
+                              <button key={item.id} className="recommendation-card" onClick={() => openListing(item.id)}>
+                                <span>{item.category_name}</span><b>{item.title}</b><strong>{money(item.price)}</strong>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </section>
+                    )}
+                  </div>
+                </>
+              )}
+            </section>
+          )}
+        </div>
+      )}
+    </div>
   )
 }
 

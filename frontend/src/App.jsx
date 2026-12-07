@@ -72,6 +72,7 @@ function App() {
   const [authBusy, setAuthBusy] = useState(false)
   const [listingOpen, setListingOpen] = useState(false)
   const [listingBusy, setListingBusy] = useState(false)
+  const [descriptionBusy, setDescriptionBusy] = useState(false)
   const [listingError, setListingError] = useState('')
   const [listingForm, setListingForm] = useState(emptyListingForm)
   const [listingImage, setListingImage] = useState(null)
@@ -298,6 +299,35 @@ function App() {
     }
     setListingImage(file)
     setListingError('')
+  }
+
+  async function generateListingDescription() {
+    const category = categories.find((item) => String(item.id) === listingForm.category_id)
+    if (!listingForm.title.trim() || !category) {
+      setListingError('Enter an item title and choose a category before drafting a description.')
+      return
+    }
+
+    setDescriptionBusy(true)
+    setListingError('')
+    try {
+      const result = await apiRequest('/listings/describe', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: listingForm.title.trim(),
+          category: category.name,
+          condition: listingForm.item_condition,
+        }),
+      })
+      setListingForm((previous) => ({ ...previous, description: result.description }))
+      setNotice(result.used_fallback
+        ? 'A starter description is ready. Review and edit it before publishing.'
+        : 'AI draft ready. Review and edit it before publishing.')
+    } catch (error) {
+      setListingError(`Could not prepare a description: ${error.message}`)
+    } finally {
+      setDescriptionBusy(false)
+    }
   }
 
   async function handleListingSubmit(event) {
@@ -623,7 +653,13 @@ function App() {
               <form className="stack-form" onSubmit={handleListingSubmit}>
                 <label>Item title<input value={listingForm.title} onChange={(event) => setListingForm({ ...listingForm, title: event.target.value })} required minLength="3" maxLength="200" /></label>
                 <ImagePicker imageUrl={editingListingId ? selectedListing?.image_url : null} onSelect={selectListingImage} />
-                <label>Description<textarea value={listingForm.description} onChange={(event) => setListingForm({ ...listingForm, description: event.target.value })} required rows="3" /></label>
+                <div className="description-field">
+                  <label>Description<textarea value={listingForm.description} onChange={(event) => setListingForm({ ...listingForm, description: event.target.value })} required rows="3" /></label>
+                  <button type="button" className="button button-outline description-button" onClick={generateListingDescription} disabled={descriptionBusy || listingBusy}>
+                    {descriptionBusy ? 'Drafting...' : 'Draft description'}
+                  </button>
+                  <span>Drafts from the title, category, and condition. Review before publishing.</span>
+                </div>
                 <div className="form-row">
                   <label>Category<select value={listingForm.category_id} onChange={(event) => setListingForm({ ...listingForm, category_id: event.target.value })} required>
                     <option value="" disabled>Choose one</option>

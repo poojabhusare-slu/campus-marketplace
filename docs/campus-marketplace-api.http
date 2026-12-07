@@ -1,0 +1,153 @@
+@baseUrl = http://localhost:8000
+@buyerEmail = buyer1@example.com
+@sellerEmail = seller1@example.com
+@password = change-this-password
+@buyerToken = paste-buyer-access-token-here
+@sellerToken = paste-seller-access-token-here
+@listingId = 1
+@reservationId = 1
+
+### Health
+GET {{baseUrl}}/health
+
+### List categories
+GET {{baseUrl}}/categories
+
+### Register buyer (use a new email for each first-time registration)
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "{{buyerEmail}}",
+  "password": "{{password}}",
+  "name": "Example Buyer",
+  "role": "buyer"
+}
+
+### Register seller
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "{{sellerEmail}}",
+  "password": "{{password}}",
+  "name": "Example Seller",
+  "role": "seller"
+}
+
+### Log in as buyer; copy access_token into @buyerToken above
+POST {{baseUrl}}/auth/token
+Content-Type: application/json
+
+{
+  "email": "{{buyerEmail}}",
+  "password": "{{password}}"
+}
+
+### Log in as seller; copy access_token into @sellerToken above
+POST {{baseUrl}}/auth/token
+Content-Type: application/json
+
+{
+  "email": "{{sellerEmail}}",
+  "password": "{{password}}"
+}
+
+### Current profile (use either token)
+GET {{baseUrl}}/auth/me
+Authorization: Bearer {{buyerToken}}
+
+### Browse available listings
+GET {{baseUrl}}/listings?limit=20&offset=0
+
+### Search and filter listings
+GET {{baseUrl}}/listings/search?q=physics&category_id=1&min_price=5&max_price=100&limit=20
+Authorization: Bearer {{buyerToken}}
+
+### View a listing (records a view for a signed-in user)
+GET {{baseUrl}}/listings/{{listingId}}
+Authorization: Bearer {{buyerToken}}
+
+### Create a listing (replace category_id with one returned by /categories)
+POST {{baseUrl}}/listings
+Authorization: Bearer {{sellerToken}}
+Content-Type: application/json
+
+{
+  "category_id": 1,
+  "title": "Used physics textbook",
+  "description": "Good condition, pickup near campus.",
+  "item_condition": "Good",
+  "price": 24.50,
+  "quantity": 1
+}
+
+### Generate a listing description with AI or use the fallback
+POST {{baseUrl}}/listings/describe
+Authorization: Bearer {{sellerToken}}
+Content-Type: application/json
+
+{
+  "title": "Used physics textbook",
+  "category": "Textbooks",
+  "condition": "Good"
+}
+
+### Upload a listing image (replace listingId and the local file path)
+POST {{baseUrl}}/listings/{{listingId}}/image
+Authorization: Bearer {{sellerToken}}
+Content-Type: multipart/form-data; boundary=CampusMarketBoundary
+
+--CampusMarketBoundary
+Content-Disposition: form-data; name="file"; filename="item-photo.jpg"
+Content-Type: image/jpeg
+
+< ./item-photo.jpg
+--CampusMarketBoundary--
+
+### Update your listing
+PATCH {{baseUrl}}/listings/{{listingId}}
+Authorization: Bearer {{sellerToken}}
+Content-Type: application/json
+
+{
+  "price": 20.00,
+  "quantity": 1
+}
+
+### Reserve an item (buyer)
+POST {{baseUrl}}/reservations
+Authorization: Bearer {{buyerToken}}
+Content-Type: application/json
+
+{
+  "listing_id": {{listingId}}
+}
+
+### View current and past reservations
+GET {{baseUrl}}/reservations/me
+Authorization: Bearer {{buyerToken}}
+
+### Confirm a reservation (replace reservationId with the returned ID)
+POST {{baseUrl}}/checkout/{{reservationId}}
+Authorization: Bearer {{buyerToken}}
+
+### Get personalized recommendations
+GET {{baseUrl}}/recommendations
+Authorization: Bearer {{buyerToken}}
+
+### Save a listing
+POST {{baseUrl}}/listings/{{listingId}}/save
+Authorization: Bearer {{buyerToken}}
+
+### List saved listings
+GET {{baseUrl}}/saved-listings
+Authorization: Bearer {{buyerToken}}
+
+### Remove a saved listing
+DELETE {{baseUrl}}/listings/{{listingId}}/save
+Authorization: Bearer {{buyerToken}}
+
+### Deactivate your listing
+DELETE {{baseUrl}}/listings/{{listingId}}
+Authorization: Bearer {{sellerToken}}

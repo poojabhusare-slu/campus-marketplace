@@ -1,7 +1,17 @@
 from decimal import Decimal
 
 from pydantic import BaseModel, Field
-from pydantic import model_validator
+from pydantic import AliasChoices, model_validator
+
+
+class DescribeRequest(BaseModel):
+    title: str = Field(min_length=3, max_length=200)
+    category: str = Field(min_length=1, max_length=100)
+    item_condition: str = Field(
+        min_length=1,
+        max_length=40,
+        validation_alias=AliasChoices("item_condition", "condition"),
+    )
 
 
 class ListingCreate(BaseModel):

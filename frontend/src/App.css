@@ -162,6 +162,9 @@ a { color: inherit; text-decoration: none; }
 .stack-form input, .stack-form select, .stack-form textarea { width: 100%; min-height: 42px; border: 1px solid #dce1d8; border-radius: 2px; padding: 10px 11px; outline: none; background: #fffefa; color: var(--ink); font-size: 12px; font-weight: 400; }
 .stack-form textarea { resize: vertical; min-height: 78px; line-height: 1.55; }
 .stack-form input:focus, .stack-form select:focus, .stack-form textarea:focus { border-color: #718e7a; box-shadow: 0 0 0 3px rgba(49, 89, 76, .09); }
+.description-field { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.description-button { min-height: 36px; padding: 0 13px; font-size: 10px; }
+.description-field > span { color: var(--muted); font-size: 9px; line-height: 1.5; }
 .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 13px; }
 .form-error { border: 1px solid #ebc5b6; background: #fff5ef; color: #8a4229; padding: 10px 12px; font-size: 10px; line-height: 1.5; }
 .switch-auth { margin-top: 19px; padding-top: 15px; border-top: 1px solid var(--line); text-align: center; color: #879189; font-size: 10px; }

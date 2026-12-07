@@ -1,0 +1,121 @@
+{
+  "created_at_utc": "2026-12-06T20:16:45.157572+00:00",
+  "dataset": {
+    "visible_listings": 500,
+    "expected": 500
+  },
+  "E1_search_latency": {
+    "runs": [
+      {
+        "run": 1,
+        "p95_ms": 148.791,
+        "mean_ms": 104.955
+      },
+      {
+        "run": 2,
+        "p95_ms": 139.866,
+        "mean_ms": 95.128
+      },
+      {
+        "run": 3,
+        "p95_ms": 133.727,
+        "mean_ms": 95.958
+      },
+      {
+        "run": 4,
+        "p95_ms": 140.531,
+        "mean_ms": 99.593
+      },
+      {
+        "run": 5,
+        "p95_ms": 134.28,
+        "mean_ms": 100.948
+      }
+    ],
+    "median_of_run_p95_ms": 139.866,
+    "target_p95_under_300ms": true
+  },
+  "E2_recommendations": {
+    "users": 20,
+    "topic_match_per_user": [
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5
+    ],
+    "random_match_per_user": [
+      3,
+      1,
+      1,
+      2,
+      0,
+      2,
+      3,
+      1,
+      0,
+      1,
+      1,
+      0,
+      0,
+      1,
+      1,
+      1,
+      2,
+      0,
+      1,
+      1
+    ],
+    "mean_topic_matches_out_of_5": 5,
+    "mean_random_matches_out_of_5": 1.1
+  },
+  "E3_no_oversell": {
+    "race_listings": 10,
+    "requests": 50,
+    "created_reservations": 10,
+    "conflicts": 40,
+    "successes_by_listing": {
+      "2552": 1,
+      "2551": 1,
+      "2550": 1,
+      "2549": 1,
+      "2548": 1,
+      "2547": 1,
+      "2546": 1,
+      "2545": 1,
+      "2544": 1,
+      "2543": 1
+    },
+    "at_most_one_success_per_listing": true
+  },
+  "checkout": {
+    "reserve_status": 201,
+    "checkout_status": 200
+  },
+  "correctness_checks": {
+    "T7_buyer_history_shows_pending": true,
+    "T7_buyer_history_shows_confirmed": true,
+    "T8_seller_cannot_read_buyer_history": true,
+    "T4_negative_price_422": true,
+    "T5_missing_token_401": true,
+    "T5_expired_token_401": true,
+    "T6_duplicate_registration_409": true,
+    "T3_ai_response_200": true,
+    "T3_fallback_used": true
+  }
+}

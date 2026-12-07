@@ -1,0 +1,118 @@
+{
+  "created_at_utc": "2026-11-29T04:09:23.662935+00:00",
+  "dataset": {
+    "visible_listings": 500,
+    "expected": 500
+  },
+  "E1_search_latency": {
+    "runs": [
+      {
+        "run": 1,
+        "p95_ms": 132.247,
+        "mean_ms": 97.784
+      },
+      {
+        "run": 2,
+        "p95_ms": 140.459,
+        "mean_ms": 103.68
+      },
+      {
+        "run": 3,
+        "p95_ms": 160.504,
+        "mean_ms": 106.633
+      },
+      {
+        "run": 4,
+        "p95_ms": 144.829,
+        "mean_ms": 98.298
+      },
+      {
+        "run": 5,
+        "p95_ms": 135.755,
+        "mean_ms": 99.3
+      }
+    ],
+    "median_of_run_p95_ms": 140.459,
+    "target_p95_under_300ms": true
+  },
+  "E2_recommendations": {
+    "users": 20,
+    "topic_match_per_user": [
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5
+    ],
+    "random_match_per_user": [
+      3,
+      1,
+      1,
+      2,
+      0,
+      2,
+      3,
+      1,
+      0,
+      1,
+      1,
+      0,
+      0,
+      1,
+      1,
+      1,
+      2,
+      0,
+      1,
+      1
+    ],
+    "mean_topic_matches_out_of_5": 5,
+    "mean_random_matches_out_of_5": 1.1
+  },
+  "E3_no_oversell": {
+    "race_listings": 10,
+    "requests": 50,
+    "created_reservations": 10,
+    "conflicts": 40,
+    "successes_by_listing": {
+      "2038": 1,
+      "2037": 1,
+      "2036": 1,
+      "2035": 1,
+      "2034": 1,
+      "2033": 1,
+      "2032": 1,
+      "2031": 1,
+      "2030": 1,
+      "2029": 1
+    },
+    "at_most_one_success_per_listing": true
+  },
+  "checkout": {
+    "reserve_status": 201,
+    "checkout_status": 200
+  },
+  "correctness_checks": {
+    "T4_negative_price_422": true,
+    "T5_missing_token_401": true,
+    "T5_expired_token_401": true,
+    "T6_duplicate_registration_409": true,
+    "T3_ai_response_200": true,
+    "T3_fallback_used": true
+  }
+}

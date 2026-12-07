@@ -4,6 +4,10 @@ personalized recommendations. The two main course topics covered are server-
 side Web APIs with databases (FastAPI, MySQL, JWT) and keeping inventory correct when two buyers
 try to reserve the same item at the same time.
 
+AI listing descriptions use optional `OPENAI_API_KEY` and `OPENAI_MODEL` settings passed to the backend.
+If the key is missing or the provider rejects a request, the endpoint returns a template description
+and logs that the model was skipped or unavailable. Keep the key in the ignored root `.env` file.
+
 ## API examples and checks
 
 Use [docs/campus-marketplace-api.http](docs/campus-marketplace-api.http) with the VS Code REST Client

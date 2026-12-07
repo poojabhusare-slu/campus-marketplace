@@ -266,6 +266,17 @@ def main():
         request("/auth/register", "POST", duplicate_payload)[0] == 201
         and request("/auth/register", "POST", duplicate_payload)[0] == 409
     )
+    ai_started = time.perf_counter()
+    ai_status, ai_body = request("/listings/describe", "POST", {
+        "title": "Evaluation lamp", "category": "Other", "item_condition": "Good",
+    }, seller_token)
+    ai_elapsed_ms = round((time.perf_counter() - ai_started) * 1000, 3)
+    checks["T3_ai_response_200"] = ai_status == 200
+    checks["T3_description_present"] = bool(ai_body.get("description")) if ai_status == 200 else False
+    checks["T3_fallback_used"] = ai_body.get("used_fallback") if ai_status == 200 else False
+    checks["T3_response_under_3_seconds"] = ai_status == 200 and ai_elapsed_ms < 3000
+    checks["T3_response_ms"] = ai_elapsed_ms
+
     # Verify the image upload path, stored asset, and rejected invalid content.
     category_status, categories = request("/categories")
     image_listing_id = None

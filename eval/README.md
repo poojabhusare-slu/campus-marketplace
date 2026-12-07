@@ -16,10 +16,10 @@ For a fresh database, use `database/schema.sql` instead; it already includes the
 
 ## Prepare a repeatable 500-listing dataset
 
-Start the application:
+Start the application with an invalid test key to exercise the LLM-failure fallback:
 
 ```sh
-docker compose up -d --build
+OPENAI_API_KEY=invalid-test-key docker compose up -d --build
 python3 eval/run_evaluations.py --prepare
 docker compose exec -T db mysql -ucampus_user -pcampus_dev_password campus_marketplace < database/seed.sql
 docker compose exec -T db mysql -ucampus_user -pcampus_dev_password campus_marketplace < eval/seed_eval_data.sql
@@ -40,6 +40,8 @@ docker compose exec backend python -m unittest discover -s /app/tests -v
 
 The suite covers request schema validation, missing/expired JWT handling, image type and size checks,
 TF-IDF ranking/cold-start behavior, and reservation expiry/restock transaction behavior.
+AI description tests cover a missing key, a simulated provider rejection, and a successful response;
+the API evaluation also measures response time and records whether the fallback was used.
 
 ```sh
 python3 eval/run_evaluations.py

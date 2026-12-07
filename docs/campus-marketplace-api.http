@@ -82,6 +82,17 @@ Content-Type: application/json
   "quantity": 1
 }
 
+### Generate a listing description with AI or use the fallback
+POST {{baseUrl}}/listings/describe
+Authorization: Bearer {{sellerToken}}
+Content-Type: application/json
+
+{
+  "title": "Used physics textbook",
+  "category": "Textbooks",
+  "condition": "Good"
+}
+
 ### Upload a listing image (replace listingId and the local file path)
 POST {{baseUrl}}/listings/{{listingId}}/image
 Authorization: Bearer {{sellerToken}}

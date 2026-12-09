@@ -356,6 +356,14 @@ async def describe_listing(
     request: DescribeRequest,
     seller_id: int = Depends(get_current_user_id),
 ):
+    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    model = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
+    logger.info(
+        "AI description request received: user_id=%s model=%s api_key_configured=%s",
+        seller_id,
+        model,
+        bool(api_key),
+    )
     try:
         with engine.connect() as connection:
             seller = connection.execute(
@@ -375,8 +383,8 @@ async def describe_listing(
         f"{request.category} item in good usable condition. "
         "Please message the seller to arrange a convenient campus pickup."
     )
-    api_key = os.getenv("OPENAI_API_KEY", "").strip()
-    model = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
+    # api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    # model = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
     if not api_key:
         logger.info(
             "AI model skipped; returning fallback: user_id=%s email=%s reason=missing_api_key",

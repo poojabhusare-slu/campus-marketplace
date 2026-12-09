@@ -88,6 +88,34 @@ function App() {
   const [reservationsBusy, setReservationsBusy] = useState(false)
   const [reservationsError, setReservationsError] = useState('')
   const [notice, setNotice] = useState('')
+  const [activeView, setActiveView] = useState('browse')
+  const [sellerListings, setSellerListings] = useState([])
+  const [sellerListingsBusy, setSellerListingsBusy] = useState(false)
+  const [sellerListingsError, setSellerListingsError] = useState('')
+  const [sellerListingsOffset, setSellerListingsOffset] = useState(0)
+  const [sellerListingsHasMore, setSellerListingsHasMore] = useState(false)
+
+  const loadSellerListings = useCallback(async (offset = 0, append = false) => {
+    setSellerListingsBusy(true)
+    setSellerListingsError('')
+    try {
+      const result = await apiRequest(`/seller/listings?limit=${PAGE_SIZE}&offset=${offset}`)
+      setSellerListings((previous) => append ? [...previous, ...result.items] : result.items)
+      setSellerListingsOffset(offset + result.items.length)
+      setSellerListingsHasMore(result.has_more)
+    } catch (error) {
+      setSellerListingsError(error.message)
+    } finally {
+      setSellerListingsBusy(false)
+    }
+  }, [])
+
+  async function openSellerDashboard() {
+    setActiveView('seller-listings')
+    setSelectedListing(null)
+    setReservationsOpen(false)
+    await loadSellerListings()
+  }
 
   const loadListings = useCallback(async (cursor = null, append = false) => {
     if (append) setLoadingMore(true)
@@ -240,6 +268,8 @@ function App() {
     setReservation(null)
     setReservationsOpen(false)
     setReservations([])
+    setActiveView('browse')
+    setSellerListings([])
     setNotice('You have signed out')
   }
 
@@ -275,16 +305,16 @@ function App() {
     setListingOpen(true)
   }
 
-  function openEditListing() {
-    if (!selectedListing) return
-    setEditingListingId(selectedListing.id)
+  function openEditListing(listing = selectedListing) {
+    if (!listing) return
+    setEditingListingId(listing.id)
     setListingForm({
-      title: selectedListing.title,
-      description: selectedListing.description,
-      item_condition: selectedListing.item_condition,
-      category_id: String(selectedListing.category_id),
-      price: String(selectedListing.price),
-      quantity: String(selectedListing.quantity),
+      title: listing.title,
+      description: listing.description,
+      item_condition: listing.item_condition,
+      category_id: String(listing.category_id),
+      price: String(listing.price),
+      quantity: String(listing.quantity),
     })
     setListingError('')
     setListingImage(null)
@@ -369,7 +399,8 @@ function App() {
       setListingOpen(false)
       setListingImage(null)
       await loadListings()
-      if (editingListingId) await openListing(editingListingId)
+      if (activeView === 'seller-listings') await loadSellerListings()
+      else if (editingListingId) await openListing(editingListingId)
     } catch (error) {
       setListingError(listingWasSaved
         ? `Listing saved, but the photo could not be uploaded: ${error.message}`
@@ -379,12 +410,13 @@ function App() {
     }
   }
 
-  async function deactivateListing() {
-    if (!selectedListing || !window.confirm('Remove this listing from the marketplace?')) return
+  async function deactivateListing(listing = selectedListing) {
+    if (!listing || !window.confirm('Remove this listing from the marketplace?')) return
     try {
-      await apiRequest(`/listings/${selectedListing.id}`, { method: 'DELETE' })
+      await apiRequest(`/listings/${listing.id}`, { method: 'DELETE' })
       setSelectedListing(null)
       await loadListings()
+      if (activeView === 'seller-listings') await loadSellerListings()
       setNotice('Listing removed from the marketplace')
     } catch (error) {
       setNotice(error.message)
@@ -478,6 +510,7 @@ function App() {
           {currentUser ? (
             <div className="account-menu">
               <span className="account-name"><span className="account-dot" />{currentUser.name}</span>
+              {currentUser.role === 'seller' && <button className="text-button" onClick={openSellerDashboard}>My listings</button>}
               {currentUser.role === 'buyer' && <button className="text-button" onClick={openReservations}>My reservations</button>}
               <button className="text-button" onClick={logout}>Sign out</button>
             </div>
@@ -488,6 +521,70 @@ function App() {
       </header>
 
       <main id="top">
+        {activeView === 'seller-listings' ? (
+          <section className="seller-dashboard">
+            <div className="seller-dashboard-heading">
+              <div>
+                <span className="eyebrow eyebrow-muted">SELLER DASHBOARD</span>
+                <h1>My <em>listings.</em></h1>
+                <p>Manage the items you have posted to the campus marketplace.</p>
+              </div>
+              <button className="button button-accent" onClick={openNewListing}>＋ Post an item</button>
+            </div>
+            {sellerListingsError && <div className="inline-alert" role="alert">{sellerListingsError}</div>}
+            {sellerListingsBusy && sellerListings.length === 0 ? (
+              <div className="loading-state"><span className="spinner" /> Loading your listings...</div>
+            ) : sellerListings.length === 0 ? (
+              <div className="empty-state seller-empty">
+                <div className="empty-icon">✦</div>
+                <h3>Your listings will show up here</h3>
+                <p>Post an item to make it available to other students.</p>
+                <button className="button button-dark" onClick={openNewListing}>Post your first item</button>
+              </div>
+            ) : (
+              <>
+                <div className="seller-listing-list">
+                  {sellerListings.map((listing) => (
+                    <article className="seller-listing-row" key={listing.id}>
+                      <div className="seller-listing-thumb">
+                        {listing.image_url
+                          ? <img src={apiAssetUrl(listing.image_url)} alt="" />
+                          : <span>{categoryArt[listing.category_name] || '✦'}</span>}
+                      </div>
+                      <div className="seller-listing-copy">
+                        <span className="seller-listing-kicker">{listing.category_name}</span>
+                        <h2>{listing.title}</h2>
+                        <p>{listing.quantity} available · {listing.item_condition}</p>
+                        <span className={`seller-listing-status status-${listing.status}`}>
+                          {listing.status === 'active' ? 'Active' : listing.status === 'inactive' ? 'Removed' : 'Sold out'}
+                        </span>
+                      </div>
+                      <div className="seller-listing-actions">
+                        <strong>{money(listing.price)}</strong>
+                        {listing.status === 'active' && (
+                          <>
+                            <button className="button button-outline" onClick={() => openEditListing(listing)}>Edit</button>
+                            <button className="text-button seller-remove" onClick={() => deactivateListing(listing)}>Remove</button>
+                          </>
+                        )}
+                      </div>
+                    </article>
+                  ))}
+                </div>
+                {sellerListingsHasMore && (
+                  <div className="load-more-wrap">
+                    <button className="button button-outline load-more" disabled={sellerListingsBusy}
+                      onClick={() => loadSellerListings(sellerListingsOffset, true)}>
+                      {sellerListingsBusy ? 'Loading...' : 'Load more listings'}
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+            <button className="text-button seller-back-link" onClick={() => setActiveView('browse')}>← Back to browsing</button>
+          </section>
+        ) : (
+          <>
         <section className="hero-section">
           <div className="hero-copy">
             <span className="eyebrow"><span className="eyebrow-dot" /> THE SLU COMMUNITY MARKETPLACE</span>
@@ -610,6 +707,8 @@ function App() {
             <div className="how-step"><span className="step-number">03</span><div><h3>Pass it on</h3><p>List what you no longer need and make a Billiken's day.</p></div><span className="step-symbol">✳</span></div>
           </div>
         </section>
+          </>
+        )}
       </main>
 
       <footer className="site-footer">

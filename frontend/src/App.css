@@ -82,6 +82,28 @@ a { color: inherit; text-decoration: none; }
 .hero-index span { color: var(--orange); margin-left: 6px; }
 
 .market-section { max-width: 1320px; margin: 0 auto; padding: 72px 54px 82px; }
+.seller-dashboard { max-width: 1120px; min-height: 68vh; margin: 0 auto; padding: 68px 54px 82px; }
+.seller-dashboard-heading { display: flex; align-items: end; justify-content: space-between; gap: 24px; margin-bottom: 27px; }
+.seller-dashboard-heading h1 { margin: 10px 0 8px; color: var(--ink); font: 500 clamp(34px, 4vw, 48px)/1.12 var(--serif); letter-spacing: -1.2px; }
+.seller-dashboard-heading h1 em { color: var(--orange); font-weight: 500; }
+.seller-dashboard-heading p { margin: 0; color: #78847c; font-size: 12px; }
+.seller-listing-list { border-top: 1px solid var(--line); }
+.seller-listing-row { display: grid; grid-template-columns: 100px minmax(0, 1fr) auto; align-items: center; gap: 20px; padding: 17px 0; border-bottom: 1px solid var(--line); }
+.seller-listing-thumb { width: 100px; height: 82px; display: grid; place-items: center; overflow: hidden; border-radius: 6px; background: #e8ece3; color: var(--green); font-size: 33px; }
+.seller-listing-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.seller-listing-copy { min-width: 0; }
+.seller-listing-kicker { color: #8d958d; font-size: 8px; letter-spacing: .65px; text-transform: uppercase; }
+.seller-listing-copy h2 { margin: 5px 0; color: var(--ink); font: 500 20px/1.25 var(--serif); overflow-wrap: anywhere; }
+.seller-listing-copy p { margin: 0 0 8px; color: #78847c; font-size: 10px; }
+.seller-listing-status { display: inline-block; padding: 4px 8px; border-radius: 20px; background: #e8f1e7; color: #31594c; font-size: 8px; font-weight: 700; letter-spacing: .5px; text-transform: uppercase; }
+.seller-listing-status.status-inactive { background: #f3e8e3; color: #92543d; }
+.seller-listing-status.status-sold { background: #fbefdf; color: #8b5a23; }
+.seller-listing-actions { display: flex; align-items: center; gap: 9px; }
+.seller-listing-actions strong { margin-right: 9px; color: var(--green-deep); font-size: 14px; white-space: nowrap; }
+.seller-listing-actions .button { min-height: 34px; padding: 0 12px; font-size: 9px; }
+.seller-remove { color: #9b4b35; font-size: 9px; }
+.seller-empty { min-height: 300px; }
+.seller-back-link { margin-top: 25px; color: var(--green); }
 .section-heading { display: flex; align-items: end; justify-content: space-between; margin-bottom: 27px; }
 .eyebrow-muted { color: #849087; font-size: 8px; }
 .section-heading h2 { font-family: var(--serif); color: var(--ink); font-weight: 500; font-size: clamp(29px, 3vw, 39px); letter-spacing: -1px; margin: 8px 0 0; }
@@ -243,6 +265,7 @@ a { color: inherit; text-decoration: none; }
   .book-front { left: 38%; }
   .hero-index { left: 30px; }
   .market-section { padding: 60px 28px 68px; }
+  .seller-dashboard { padding: 54px 28px 68px; }
   .listing-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .how-section { padding: 58px 28px; gap: 5%; }
   .site-footer { padding: 0 28px; }
@@ -274,6 +297,13 @@ a { color: inherit; text-decoration: none; }
   .hero-cup { width: 58px; height: 58px; right: 12%; bottom: 12%; font-size: 25px; }
   .hero-index { bottom: 17px; left: 20px; font-size: 7px; max-width: 190px; }
   .market-section { padding: 47px 18px 55px; }
+  .seller-dashboard { padding: 42px 18px 55px; }
+  .seller-dashboard-heading { align-items: flex-start; flex-direction: column; }
+  .seller-listing-row { grid-template-columns: 68px minmax(0, 1fr); gap: 12px; }
+  .seller-listing-thumb { width: 68px; height: 68px; }
+  .seller-listing-copy h2 { font-size: 17px; }
+  .seller-listing-actions { grid-column: 2; flex-wrap: wrap; }
+  .seller-listing-actions strong { width: 100%; margin: 0; }
   .section-heading { align-items: start; flex-direction: column; gap: 7px; margin-bottom: 21px; }
   .section-heading h2 { font-size: 31px; }
   .results-count { padding: 0; }

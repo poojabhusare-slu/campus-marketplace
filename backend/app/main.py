@@ -175,6 +175,59 @@ def read_current_user(user_id: int = Depends(get_current_user_id)):
     return dict(user)
 
 
+@app.get("/seller/listings")
+def list_seller_listings(
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    seller_id: int = Depends(get_current_user_id),
+):
+    seller_email = None
+    try:
+        with engine.connect() as connection:
+            seller = connection.execute(
+                text("SELECT email, role FROM users WHERE id = :seller_id"),
+                {"seller_id": seller_id},
+            ).mappings().one_or_none()
+            if seller is None:
+                raise HTTPException(status_code=401, detail="User account no longer exists")
+            seller_email = seller["email"]
+            if seller["role"] != "seller":
+                raise HTTPException(status_code=403, detail="Seller account required")
+
+            rows = connection.execute(
+                text("""SELECT l.id, l.title, l.description, l.image_url,
+                              l.item_condition, l.price, l.quantity, l.category_id,
+                              c.name AS category_name, l.status, l.created_at
+                       FROM listings l
+                       JOIN categories c ON c.id = l.category_id
+                       WHERE l.seller_id = :seller_id
+                       ORDER BY l.created_at DESC, l.id DESC
+                       LIMIT :fetch_limit OFFSET :offset"""),
+                {"seller_id": seller_id, "fetch_limit": limit + 1, "offset": offset},
+            ).mappings().all()
+    except HTTPException:
+        raise
+    except SQLAlchemyError as exc:
+        logger.exception(
+            "Seller listings lookup failed: seller_id=%s email=%s",
+            seller_id,
+            seller_email,
+        )
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
+
+    has_more = len(rows) > limit
+    items = [dict(row) for row in rows[:limit]]
+    logger.info(
+        "Seller listings retrieved: seller_id=%s email=%s count=%s offset=%s has_more=%s",
+        seller_id,
+        seller_email,
+        len(items),
+        offset,
+        has_more,
+    )
+    return {"items": items, "limit": limit, "offset": offset, "has_more": has_more}
+
+
 @app.get("/listings")
 def list_listings(
     limit: int = Query(default=20, ge=1, le=100),

@@ -1,9 +1,9 @@
 @baseUrl = http://localhost:8000
-@buyerEmail = buyer1@example.com
-@sellerEmail = seller1@example.com
-@password = change-this-password
-@buyerToken = paste-buyer-access-token-here
-@sellerToken = paste-seller-access-token-here
+@buyerEmail = foo@example.com
+@sellerEmail = foo_seller@example.com
+@password = thisispassword
+@buyerToken = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI2IiwiaWF0IjoxNzk2NzAxODg0LCJleHAiOjE3OTY3MDM2ODR9.lYqYIXVvdioe79Ej2MHMgDYqbAeMqBzabLHY2yR40yE
+@sellerToken = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI3IiwiaWF0IjoxNzk2NzAxOTAxLCJleHAiOjE3OTY3MDM3MDF9.-zdjmXcc8bITTdmT9_FuXXCvHxBNJy9-PKQ2PRADZ7Q
 @listingId = 1
 @reservationId = 1
 

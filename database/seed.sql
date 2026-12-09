@@ -3,4 +3,5 @@ VALUES
     ('Textbooks'),
     ('Electronics'),
     ('Furniture'),
+    ('Vehicles'),
     ('Other');

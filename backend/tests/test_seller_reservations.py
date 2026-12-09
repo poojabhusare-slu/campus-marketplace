@@ -57,7 +57,9 @@ class SellerReservationTests(unittest.TestCase):
         user_result.mappings.return_value.one_or_none.return_value = user
         rows_result = MagicMock()
         rows_result.mappings.return_value.all.return_value = rows or []
-        connection.execute.side_effect = [user_result, rows_result]
+        connection.execute.side_effect = (
+            [rows_result] if user is None and rows is not None else [user_result, rows_result]
+        )
         context = MagicMock()
         context.__enter__.return_value = connection
         return context

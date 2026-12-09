@@ -1053,6 +1053,57 @@ def list_my_reservations(
     return {"items": [dict(row) for row in rows], "limit": limit, "offset": offset}
 
 
+@app.get("/seller/reservations")
+def list_seller_reservations(
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    seller_id: int = Depends(get_current_user_id),
+):
+    seller_email = None
+    try:
+        with engine.connect() as connection:
+            seller = connection.execute(
+                text("SELECT email, role FROM users WHERE id = :seller_id"),
+                {"seller_id": seller_id},
+            ).mappings().one_or_none()
+        if seller is None:
+            raise HTTPException(status_code=401, detail="User account no longer exists")
+        seller_email = seller["email"]
+        if seller["role"] != "seller":
+            raise HTTPException(status_code=403, detail="Seller account required")
+
+        expire_pending_reservations()
+        with engine.connect() as connection:
+            rows = connection.execute(
+                text("""SELECT r.id AS reservation_id, r.status, r.expires_at, r.created_at,
+                              l.id AS listing_id, l.title, l.image_url, l.price,
+                              l.item_condition, l.category_id, c.name AS category_name,
+                              u.id AS buyer_id, u.name AS buyer_name, u.email AS buyer_email
+                       FROM reservations r
+                       JOIN listings l ON l.id = r.listing_id
+                       JOIN categories c ON c.id = l.category_id
+                       JOIN users u ON u.id = r.buyer_id
+                       WHERE l.seller_id = :seller_id
+                       ORDER BY CASE r.status WHEN 'pending' THEN 0 WHEN 'confirmed' THEN 1
+                                WHEN 'expired' THEN 2 ELSE 3 END,
+                                r.created_at DESC, r.id DESC
+                       LIMIT :limit OFFSET :offset"""),
+                {"seller_id": seller_id, "limit": limit + 1, "offset": offset},
+            ).mappings().all()
+    except HTTPException:
+        raise
+    except SQLAlchemyError as exc:
+        logger.exception("Seller reservation lookup failed: seller_id=%s email=%s",
+                         seller_id, seller_email)
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
+
+    has_more = len(rows) > limit
+    items = [dict(row) for row in rows[:limit]]
+    logger.info("Seller reservation history retrieved: seller_id=%s email=%s count=%s has_more=%s",
+                seller_id, seller_email, len(items), has_more)
+    return {"items": items, "limit": limit, "offset": offset, "has_more": has_more}
+
+
 @app.post("/checkout/{reservation_id}")
 def checkout_reservation(
     reservation_id: int,

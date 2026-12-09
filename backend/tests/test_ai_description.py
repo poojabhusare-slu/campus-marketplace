@@ -1,9 +1,12 @@
 import asyncio
 import os
 import sys
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
+
+from fastapi.testclient import TestClient
 
 os.environ.setdefault(
     "DATABASE_URL",
@@ -12,7 +15,8 @@ os.environ.setdefault(
 os.environ.setdefault("JWT_SECRET_KEY", "unit-test-only-secret")
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
-from app.main import app, describe_listing
+from app.main import AI_DESCRIPTION_TIMEOUT_SECONDS, app, describe_listing
+from app.core.dependencies import get_current_user_id
 from app.schemas.listings import DescribeRequest
 
 
@@ -60,6 +64,51 @@ class AiDescriptionTests(unittest.TestCase):
         self.assertTrue(result["used_fallback"])
         self.assertIn("AI model not used", " ".join(logs.output))
         self.assertIn("reason=RuntimeError", " ".join(logs.output))
+
+    def test_provider_timeout_returns_fallback_within_three_seconds(self):
+        async def delayed_response(**_kwargs):
+            await asyncio.sleep(AI_DESCRIPTION_TIMEOUT_SECONDS + 0.1)
+
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "valid-test-key"}), patch(
+            "openai.AsyncOpenAI"
+        ) as client_factory, self.assertLogs("campus_marketplace", level="WARNING") as logs:
+            client_factory.return_value.responses.create = AsyncMock(side_effect=delayed_response)
+            started_at = time.perf_counter()
+            result = asyncio.run(describe_listing(self.request(), seller_id=9))
+            elapsed = time.perf_counter() - started_at
+
+        self.assertTrue(result["used_fallback"])
+        self.assertTrue(result["description"].strip())
+        self.assertLess(elapsed, 3.0)
+        self.assertIn("reason=TimeoutError", " ".join(logs.output))
+
+    def test_timeout_through_http_route_returns_200_with_fallback(self):
+        async def delayed_response(**_kwargs):
+            await asyncio.sleep(0.1)
+
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "valid-test-key"}), patch(
+            "app.main.AI_DESCRIPTION_TIMEOUT_SECONDS", 0.01
+        ), patch("openai.AsyncOpenAI") as client_factory:
+            client_factory.return_value.responses.create = AsyncMock(
+                side_effect=delayed_response
+            )
+            app.dependency_overrides[get_current_user_id] = lambda: 9
+            try:
+                response = TestClient(app).post(
+                    "/listings/describe",
+                    json={
+                        "title": "Desk lamp",
+                        "category": "Furniture",
+                        "condition": "Good",
+                    },
+                )
+            finally:
+                app.dependency_overrides.pop(get_current_user_id, None)
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertTrue(body["description"].strip())
+        self.assertTrue(body["used_fallback"])
 
     def test_successful_model_response_is_returned_and_logged(self):
         with patch.dict(

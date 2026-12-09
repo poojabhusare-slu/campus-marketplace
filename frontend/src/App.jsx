@@ -27,6 +27,11 @@ function money(value) {
   }).format(Number(value))
 }
 
+function formatMessageTime(value) {
+  const timestamp = typeof value === 'string' && !value.endsWith('Z') ? `${value}Z` : value
+  return new Date(timestamp).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+}
+
 function ImagePicker({ imageUrl, onSelect }) {
   const [preview, setPreview] = useState(() => imageUrl ? apiAssetUrl(imageUrl) : '')
 
@@ -87,6 +92,15 @@ function App() {
   const [reservations, setReservations] = useState([])
   const [reservationsBusy, setReservationsBusy] = useState(false)
   const [reservationsError, setReservationsError] = useState('')
+  const [messageThreads, setMessageThreads] = useState([])
+  const [messageThreadsBusy, setMessageThreadsBusy] = useState(false)
+  const [messageThreadsError, setMessageThreadsError] = useState('')
+  const [activeMessageThread, setActiveMessageThread] = useState(null)
+  const [threadMessages, setThreadMessages] = useState([])
+  const [threadMessagesBusy, setThreadMessagesBusy] = useState(false)
+  const [threadMessagesError, setThreadMessagesError] = useState('')
+  const [messageDraft, setMessageDraft] = useState('')
+  const [messageSendBusy, setMessageSendBusy] = useState(false)
   const [sellerReservationsOpen, setSellerReservationsOpen] = useState(false)
   const [sellerReservations, setSellerReservations] = useState([])
   const [sellerReservationsBusy, setSellerReservationsBusy] = useState(false)
@@ -319,6 +333,9 @@ function App() {
     setReservations([])
     setSellerReservationsOpen(false)
     setSellerReservations([])
+    setMessageThreads([])
+    setActiveMessageThread(null)
+    setThreadMessages([])
     setActiveView('browse')
     setSellerListings([])
     setSavedListings([])
@@ -338,6 +355,113 @@ function App() {
     } finally {
       setReservationsBusy(false)
     }
+  }
+
+  async function loadMessageThreads() {
+    setMessageThreadsBusy(true)
+    setMessageThreadsError('')
+    try {
+      const result = await apiRequest('/messages/threads')
+      setMessageThreads(result.items)
+      return result.items
+    } catch (error) {
+      setMessageThreadsError(error.message)
+      return []
+    } finally {
+      setMessageThreadsBusy(false)
+    }
+  }
+
+  async function openMessageThread(thread) {
+    setActiveMessageThread(thread)
+    setActiveView('messages')
+    setSelectedListing(null)
+    setReservationsOpen(false)
+    setSellerReservationsOpen(false)
+    setThreadMessagesBusy(true)
+    setThreadMessagesError('')
+    setThreadMessages([])
+    setMessageDraft('')
+    setMessageThreads((previous) => previous.map((item) =>
+      item.listing_id === thread.listing_id && item.peer_user_id === thread.peer_user_id
+        ? { ...item, unread_count: 0 }
+        : item))
+    try {
+      const result = await apiRequest(`/messages/threads/${thread.listing_id}/${thread.peer_user_id}`)
+      setThreadMessages(result.items)
+    } catch (error) {
+      if (error.status === 404) setThreadMessages([])
+      else setThreadMessagesError(error.message)
+    } finally {
+      setThreadMessagesBusy(false)
+    }
+  }
+
+  async function openMessages() {
+    setActiveView('messages')
+    const threads = await loadMessageThreads()
+    if (threads.length) await openMessageThread(threads[0])
+    else {
+      setActiveMessageThread(null)
+      setThreadMessages([])
+    }
+  }
+
+  async function messageListingSeller() {
+    if (!currentUser) {
+      openLogin()
+      setNotice('Sign in to message the seller')
+      return
+    }
+    if (currentUser.role !== 'buyer' || !selectedListing) {
+      setNotice('Sign in with a buyer account to message the seller')
+      return
+    }
+    await openMessageThread({
+      listing_id: selectedListing.id,
+      listing_title: selectedListing.title,
+      listing_image_url: selectedListing.image_url,
+      peer_user_id: selectedListing.seller_id,
+      peer_name: selectedListing.seller_name,
+      unread_count: 0,
+    })
+  }
+
+  async function submitMessage(event) {
+    event.preventDefault()
+    const body = messageDraft.trim()
+    if (!body || !activeMessageThread || messageSendBusy) return
+    setMessageSendBusy(true)
+    setThreadMessagesError('')
+    try {
+      const message = await apiRequest('/messages', {
+        method: 'POST',
+        body: JSON.stringify({
+          listing_id: activeMessageThread.listing_id,
+          recipient_id: activeMessageThread.peer_user_id,
+          body,
+        }),
+      })
+      setThreadMessages((previous) => [...previous, message])
+      setMessageDraft('')
+      await loadMessageThreads()
+      setNotice('Message sent')
+    } catch (error) {
+      setThreadMessagesError(error.message)
+    } finally {
+      setMessageSendBusy(false)
+    }
+  }
+
+  async function messageReservationBuyer(item) {
+    await openMessageThread({
+      listing_id: item.listing_id,
+      listing_title: item.title,
+      listing_image_url: item.image_url,
+      peer_user_id: item.buyer_id,
+      peer_name: item.buyer_name,
+      unread_count: 0,
+    })
   }
 
   async function openSellerReservations() {
@@ -583,6 +707,7 @@ function App() {
             <div className="account-menu">
               <span className="account-name"><span className="account-dot" />{currentUser.name}</span>
               <button className="text-button" onClick={openSavedListings}>Saved items</button>
+              <button className="text-button" onClick={openMessages}>Messages</button>
               {currentUser.role === 'seller' && <button className="text-button" onClick={openSellerDashboard}>My listings</button>}
               {currentUser.role === 'seller' && <button className="text-button" onClick={openSellerReservations}>Reservations</button>}
               {currentUser.role === 'buyer' && <button className="text-button" onClick={openReservations}>My reservations</button>}
@@ -637,6 +762,75 @@ function App() {
                 ))}
               </div>
             )}
+        </section>
+        ) : activeView === 'messages' ? (
+          <section className="message-center">
+            <div className="seller-dashboard-heading">
+              <div>
+                <span className="eyebrow eyebrow-muted">CAMPUS CONVERSATIONS</span>
+                <h1>Messages<em>.</em></h1>
+                <p>Coordinate with buyers and sellers about campus pickups.</p>
+              </div>
+              <button className="button button-outline" onClick={() => setActiveView('browse')}>Browse items</button>
+            </div>
+            <div className="message-layout">
+              <aside className="message-inbox" aria-label="Conversations">
+                <div className="message-inbox-heading">Conversations</div>
+                {messageThreadsError && <div className="inline-alert" role="alert">{messageThreadsError}</div>}
+                {messageThreadsBusy && messageThreads.length === 0 ? (
+                  <div className="loading-state"><span className="spinner" /> Loading messages...</div>
+                ) : messageThreads.length === 0 ? (
+                  <p className="message-inbox-empty">Your conversations will appear here.</p>
+                ) : messageThreads.map((thread) => (
+                  <button
+                    key={`${thread.listing_id}-${thread.peer_user_id}`}
+                    className={`message-thread-item ${activeMessageThread?.listing_id === thread.listing_id && activeMessageThread?.peer_user_id === thread.peer_user_id ? 'selected' : ''}`}
+                    onClick={() => openMessageThread(thread)}
+                  >
+                    <span className="message-thread-image">
+                      {thread.listing_image_url
+                        ? <img src={apiAssetUrl(thread.listing_image_url)} alt="" />
+                        : <span>{categoryArt[thread.category_name] || '✦'}</span>}
+                    </span>
+                    <span className="message-thread-copy">
+                      <strong>{thread.peer_name}</strong>
+                      <span>{thread.listing_title}</span>
+                      <small>{thread.last_message}</small>
+                    </span>
+                    {Number(thread.unread_count) > 0 && <span className="message-unread-count">{thread.unread_count}</span>}
+                  </button>
+                ))}
+              </aside>
+              <section className="message-panel" aria-label="Selected conversation">
+                {activeMessageThread ? (
+                  <>
+                    <header className="message-panel-heading">
+                      <div><span>About {activeMessageThread.listing_title}</span><strong>{activeMessageThread.peer_name}</strong></div>
+                    </header>
+                    {threadMessagesError && <div className="inline-alert" role="alert">{threadMessagesError}</div>}
+                    <div className="message-history" role="log" aria-live="polite">
+                      {threadMessagesBusy ? (
+                        <div className="loading-state"><span className="spinner" /> Loading conversation...</div>
+                      ) : threadMessages.length === 0 ? (
+                        <p className="message-history-empty">Start the conversation about this listing.</p>
+                      ) : threadMessages.map((message) => (
+                        <article className={`message-bubble ${message.sender_id === currentUser?.id ? 'mine' : ''}`} key={message.message_id}>
+                          <span>{message.sender_id === currentUser?.id ? 'You' : message.sender_name}</span>
+                          <p>{message.body}</p>
+                          {message.sent_at && <time dateTime={message.sent_at}>{formatMessageTime(message.sent_at)}</time>}
+                        </article>
+                      ))}
+                    </div>
+                    <form className="message-compose" onSubmit={submitMessage}>
+                      <textarea value={messageDraft} onChange={(event) => setMessageDraft(event.target.value)} rows="2" maxLength="2000" placeholder="Write a message..." aria-label="Write a message" required />
+                      <button className="button button-dark" disabled={messageSendBusy || !messageDraft.trim()}>{messageSendBusy ? 'Sending...' : 'Send message'}</button>
+                    </form>
+                  </>
+                ) : (
+                  <div className="message-panel-empty"><span>✉</span><h2>Select a conversation</h2><p>Choose a conversation or open a listing to message its seller.</p></div>
+                )}
+              </section>
+            </div>
           </section>
         ) : activeView === 'seller-listings' ? (
           <section className="seller-dashboard">
@@ -986,6 +1180,9 @@ function App() {
                                   : 'This reservation is no longer active.'}
                           </span>
                         </div>
+                        {['pending', 'confirmed'].includes(item.status) && (
+                          <button className="button button-outline message-buyer-button" onClick={() => messageReservationBuyer(item)}>Message buyer</button>
+                        )}
                       </article>
                     ))}
                   </div>
@@ -1019,6 +1216,12 @@ function App() {
                     <strong className="detail-price">{money(selectedListing.price)}</strong>
                     <p className="detail-description">{selectedListing.description}</p>
                     <div className="detail-seller"><span className="seller-avatar large">{selectedListing.seller_name?.charAt(0) || 'S'}</span><div><b>{selectedListing.seller_name}</b><span>SLU community seller</span></div><span className="detail-stock">{selectedListing.quantity} available</span></div>
+
+                    {(!currentUser || currentUser.role === 'buyer') && !isOwner && (
+                      <button className="button button-outline button-full message-seller-button" onClick={messageListingSeller}>
+                        {currentUser ? 'Message seller' : 'Sign in to message seller'}
+                      </button>
+                    )}
 
                     {selectedReservation && (
                       <div className="reservation-box">

@@ -10,9 +10,11 @@ After the existing Compose database is running, apply the new tables and FULLTEX
 ```sh
 docker compose exec -T db mysql -ucampus_user -pcampus_dev_password campus_marketplace < database/migrations/001_search_views_saves.sql
 docker compose exec -T db mysql -ucampus_user -pcampus_dev_password campus_marketplace < database/migrations/002_listing_image_url.sql
+docker compose exec -T db mysql -ucampus_user -pcampus_dev_password campus_marketplace < database/migrations/003_create_messages.sql
 ```
 
-For a fresh database, use `database/schema.sql` instead; it already includes these objects.
+Apply each migration once, in order, to an existing database. For a fresh database, use
+`database/schema.sql` instead; it includes these tables, indexes, and columns.
 
 ## Prepare a repeatable 500-listing dataset
 

@@ -20,6 +20,7 @@ from app.core.security import create_access_token, hash_password, verify_passwor
 from app.db import engine
 from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse
 from app.schemas.listings import DescribeRequest, ListingCreate, ListingUpdate
+from app.schemas.messages import MessageCreate
 from app.schemas.reservations import ReservationCreate
 from app.services.recommendations import recommend_listings
 from app.services.reservations import expire_pending_reservations
@@ -27,6 +28,7 @@ from app.services.reservations import expire_pending_reservations
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("campus_marketplace")
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
+AI_DESCRIPTION_TIMEOUT_SECONDS = 2.5
 UPLOAD_DIR = Path(__file__).resolve().parents[1] / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 Image.MAX_IMAGE_PIXELS = 20_000_000
@@ -386,7 +388,9 @@ async def describe_listing(
     try:
         from openai import AsyncOpenAI
 
-        client = AsyncOpenAI(api_key=api_key, timeout=2.5, max_retries=0)
+        client = AsyncOpenAI(
+            api_key=api_key, timeout=AI_DESCRIPTION_TIMEOUT_SECONDS, max_retries=0
+        )
         response = await asyncio.wait_for(
             client.responses.create(
                 model=model,
@@ -397,7 +401,7 @@ async def describe_listing(
                     f"condition: {request.item_condition}. Return only the description."
                 ),
             ),
-            timeout=2.8,
+            timeout=AI_DESCRIPTION_TIMEOUT_SECONDS,
         )
         description = response.output_text.strip()
         if not description:
@@ -1266,6 +1270,191 @@ def get_saved_listings(user_id: int = Depends(get_current_user_id)):
         logger.exception("Saved listings lookup failed: user_id=%s", user_id)
         raise HTTPException(status_code=503, detail="Database unavailable") from exc
     return {"items": [dict(row) for row in rows]}
+
+
+@app.get("/messages/threads")
+def list_message_threads(user_id: int = Depends(get_current_user_id)):
+    user_email = None
+    try:
+        with engine.connect() as connection:
+            user = connection.execute(
+                text("SELECT email, role FROM users WHERE id = :user_id"),
+                {"user_id": user_id},
+            ).mappings().one_or_none()
+            if user is None:
+                raise HTTPException(status_code=401, detail="User account no longer exists")
+            user_email = user["email"]
+            if user["role"] not in {"buyer", "seller"}:
+                raise HTTPException(status_code=403, detail="Marketplace account required")
+
+            rows = connection.execute(
+                text("""SELECT t.listing_id, l.title AS listing_title,
+                              l.image_url AS listing_image_url, c.name AS category_name,
+                              t.peer_user_id,
+                              peer.name AS peer_name, latest.body AS last_message,
+                              latest.sent_at AS last_sent_at, t.unread_count
+                       FROM (
+                           SELECT listing_id,
+                                  CASE WHEN sender_id = :user_id
+                                       THEN recipient_id ELSE sender_id END AS peer_user_id,
+                                  MAX(id) AS latest_message_id,
+                                  SUM(CASE WHEN recipient_id = :user_id AND read_at IS NULL
+                                           THEN 1 ELSE 0 END) AS unread_count
+                           FROM messages
+                           WHERE sender_id = :user_id OR recipient_id = :user_id
+                           GROUP BY listing_id, peer_user_id
+                       ) t
+                       JOIN messages latest ON latest.id = t.latest_message_id
+                       JOIN listings l ON l.id = t.listing_id
+                       JOIN categories c ON c.id = l.category_id
+                       JOIN users peer ON peer.id = t.peer_user_id
+                       ORDER BY latest.sent_at DESC, latest.id DESC"""),
+                {"user_id": user_id},
+            ).mappings().all()
+    except HTTPException:
+        raise
+    except SQLAlchemyError as exc:
+        logger.exception("Message thread lookup failed: user_id=%s email=%s", user_id, user_email)
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
+
+    logger.info("Message threads retrieved: user_id=%s email=%s count=%s",
+                user_id, user_email, len(rows))
+    return {"items": [dict(row) for row in rows]}
+
+
+@app.get("/messages/threads/{listing_id}/{peer_user_id}")
+def get_message_thread(
+    listing_id: int,
+    peer_user_id: int,
+    user_id: int = Depends(get_current_user_id),
+):
+    try:
+        with engine.begin() as connection:
+            thread_exists = connection.execute(
+                text("""SELECT id FROM messages
+                       WHERE listing_id = :listing_id
+                         AND ((sender_id = :user_id AND recipient_id = :peer_user_id)
+                           OR (sender_id = :peer_user_id AND recipient_id = :user_id))
+                       ORDER BY id LIMIT 1"""),
+                {"listing_id": listing_id, "user_id": user_id, "peer_user_id": peer_user_id},
+            ).scalar_one_or_none()
+            if thread_exists is None:
+                raise HTTPException(status_code=404, detail="Message thread not found")
+
+            connection.execute(
+                text("""UPDATE messages SET read_at = UTC_TIMESTAMP()
+                       WHERE listing_id = :listing_id AND sender_id = :peer_user_id
+                         AND recipient_id = :user_id AND read_at IS NULL"""),
+                {"listing_id": listing_id, "user_id": user_id, "peer_user_id": peer_user_id},
+            )
+            rows = connection.execute(
+                text("""SELECT m.id AS message_id, m.listing_id, m.sender_id,
+                              m.recipient_id, m.body, m.sent_at, m.read_at,
+                              sender.name AS sender_name
+                       FROM messages m JOIN users sender ON sender.id = m.sender_id
+                       WHERE m.listing_id = :listing_id
+                         AND ((m.sender_id = :user_id AND m.recipient_id = :peer_user_id)
+                           OR (m.sender_id = :peer_user_id AND m.recipient_id = :user_id))
+                       ORDER BY m.id ASC"""),
+                {"listing_id": listing_id, "user_id": user_id, "peer_user_id": peer_user_id},
+            ).mappings().all()
+    except HTTPException:
+        raise
+    except SQLAlchemyError as exc:
+        logger.exception("Message history lookup failed: user_id=%s listing_id=%s",
+                         user_id, listing_id)
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
+
+    return {"items": [dict(row) for row in rows]}
+
+
+@app.post("/messages", status_code=201)
+def create_message(
+    request: MessageCreate,
+    sender_id: int = Depends(get_current_user_id),
+):
+    sender_email = None
+    try:
+        with engine.begin() as connection:
+            sender = connection.execute(
+                text("SELECT email, role FROM users WHERE id = :user_id"),
+                {"user_id": sender_id},
+            ).mappings().one_or_none()
+            if sender is None:
+                raise HTTPException(status_code=401, detail="User account no longer exists")
+            sender_email = sender["email"]
+
+            listing = connection.execute(
+                text("SELECT seller_id, status FROM listings WHERE id = :listing_id"),
+                {"listing_id": request.listing_id},
+            ).mappings().one_or_none()
+            if listing is None:
+                raise HTTPException(status_code=404, detail="Listing not found")
+
+            recipient = connection.execute(
+                text("SELECT id, role FROM users WHERE id = :recipient_id"),
+                {"recipient_id": request.recipient_id},
+            ).mappings().one_or_none()
+            if recipient is None:
+                raise HTTPException(status_code=404, detail="Recipient not found")
+            if request.recipient_id == sender_id:
+                raise HTTPException(status_code=400, detail="You cannot message yourself")
+
+            if sender["role"] == "buyer":
+                if request.recipient_id != listing["seller_id"] or recipient["role"] != "seller":
+                    raise HTTPException(status_code=403, detail="Messages must be sent to the listing seller")
+                if listing["status"] == "inactive":
+                    thread_exists = connection.execute(
+                        text("""SELECT id FROM messages WHERE listing_id = :listing_id
+                               AND ((sender_id = :sender_id AND recipient_id = :recipient_id)
+                                 OR (sender_id = :recipient_id AND recipient_id = :sender_id)) LIMIT 1"""),
+                        {"listing_id": request.listing_id, "sender_id": sender_id,
+                         "recipient_id": request.recipient_id},
+                    ).scalar_one_or_none()
+                    if thread_exists is None:
+                        raise HTTPException(status_code=404, detail="Listing is no longer available")
+            elif sender["role"] == "seller":
+                if listing["seller_id"] != sender_id or recipient["role"] != "buyer":
+                    raise HTTPException(status_code=403, detail="Seller messages must be about your own listings")
+                relationship = connection.execute(
+                    text("""SELECT EXISTS(
+                               SELECT 1 FROM messages WHERE listing_id = :listing_id
+                                 AND ((sender_id = :sender_id AND recipient_id = :recipient_id)
+                                   OR (sender_id = :recipient_id AND recipient_id = :sender_id))
+                           ) OR EXISTS(
+                               SELECT 1 FROM reservations WHERE listing_id = :listing_id
+                                 AND buyer_id = :recipient_id
+                           ) AS allowed"""),
+                    {"listing_id": request.listing_id, "sender_id": sender_id,
+                     "recipient_id": request.recipient_id},
+                ).scalar_one()
+                if not relationship:
+                    raise HTTPException(status_code=403, detail="You can message buyers who contacted you or reserved this item")
+            else:
+                raise HTTPException(status_code=403, detail="Marketplace account required")
+
+            result = connection.execute(
+                text("""INSERT INTO messages (listing_id, sender_id, recipient_id, body)
+                       VALUES (:listing_id, :sender_id, :recipient_id, :body)"""),
+                {"listing_id": request.listing_id, "sender_id": sender_id,
+                 "recipient_id": request.recipient_id, "body": request.body},
+            )
+            row = connection.execute(
+                text("""SELECT id AS message_id, listing_id, sender_id, recipient_id,
+                              body, sent_at, read_at
+                       FROM messages WHERE id = :message_id"""),
+                {"message_id": result.lastrowid},
+            ).mappings().one()
+    except HTTPException:
+        raise
+    except SQLAlchemyError as exc:
+        logger.exception("Message send failed: sender_id=%s email=%s listing_id=%s",
+                         sender_id, sender_email, request.listing_id)
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
+
+    logger.info("Message sent: message_id=%s sender_id=%s email=%s recipient_id=%s listing_id=%s",
+                row["message_id"], sender_id, sender_email, request.recipient_id, request.listing_id)
+    return dict(row)
 
 
 @app.post("/listings/{listing_id}/save", status_code=201)

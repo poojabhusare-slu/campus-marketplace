@@ -46,7 +46,7 @@ class SellerReservationTests(unittest.TestCase):
         self.assertEqual(result["limit"], 25)
         self.assertEqual(result["offset"], 10)
         self.assertTrue(result["has_more"])
-        query_params = reservations_connection.execute.call_args.args[1]
+        query_params = reservations_connection.__enter__.return_value.execute.call_args.args[1]
         self.assertEqual(query_params, {"seller_id": 12, "limit": 26, "offset": 10})
         expire.assert_called_once_with()
 

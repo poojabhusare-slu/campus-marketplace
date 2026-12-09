@@ -100,6 +100,9 @@ function App() {
   const [sellerListingsError, setSellerListingsError] = useState('')
   const [sellerListingsOffset, setSellerListingsOffset] = useState(0)
   const [sellerListingsHasMore, setSellerListingsHasMore] = useState(false)
+  const [savedListings, setSavedListings] = useState([])
+  const [savedListingsBusy, setSavedListingsBusy] = useState(false)
+  const [savedListingsError, setSavedListingsError] = useState('')
 
   const loadSellerListings = useCallback(async (offset = 0, append = false) => {
     setSellerListingsBusy(true)
@@ -121,6 +124,44 @@ function App() {
     setSelectedListing(null)
     setReservationsOpen(false)
     await loadSellerListings()
+  }
+
+  async function loadSavedListings() {
+    setSavedListingsBusy(true)
+    setSavedListingsError('')
+    try {
+      const result = await apiRequest('/saved-listings')
+      setSavedListings(result.items)
+    } catch (error) {
+      setSavedListingsError(error.message)
+    } finally {
+      setSavedListingsBusy(false)
+    }
+  }
+
+  async function openSavedListings() {
+    setActiveView('saved-listings')
+    setSelectedListing(null)
+    await loadSavedListings()
+  }
+
+  async function toggleSavedListing(listing) {
+    if (!currentUser) {
+      openLogin()
+      setNotice('Sign in to save listings')
+      return
+    }
+
+    const isSaved = savedListings.some((item) => item.id === listing.id)
+    try {
+      await apiRequest(`/listings/${listing.id}/save`, { method: isSaved ? 'DELETE' : 'POST' })
+      setSavedListings((previous) => isSaved
+        ? previous.filter((item) => item.id !== listing.id)
+        : [{ ...listing, saved_at: new Date().toISOString() }, ...previous])
+      setNotice(isSaved ? 'Listing removed from saved items' : 'Listing saved for later')
+    } catch (error) {
+      setNotice(error.message)
+    }
   }
 
   const loadListings = useCallback(async (cursor = null, append = false) => {
@@ -215,6 +256,7 @@ function App() {
     try {
       const listing = await apiRequest(`/listings/${listingId}`)
       setSelectedListing(listing)
+      if (currentUser) await loadSavedListings()
       if (currentUser?.role === 'buyer') await loadRecommendations()
     } catch (error) {
       setNotice(error.message)
@@ -257,6 +299,7 @@ function App() {
       localStorage.setItem('campus_marketplace_token', tokenResult.access_token)
       const profile = await apiRequest('/auth/me')
       setCurrentUser(profile)
+      await loadSavedListings()
       setAuthOpen(false)
       setNotice(`Welcome, ${profile.name.split(' ')[0]}`)
       if (profile.role === 'buyer' && selectedListing) await loadRecommendations()
@@ -278,6 +321,7 @@ function App() {
     setSellerReservations([])
     setActiveView('browse')
     setSellerListings([])
+    setSavedListings([])
     setNotice('You have signed out')
   }
 
@@ -538,6 +582,7 @@ function App() {
           {currentUser ? (
             <div className="account-menu">
               <span className="account-name"><span className="account-dot" />{currentUser.name}</span>
+              <button className="text-button" onClick={openSavedListings}>Saved items</button>
               {currentUser.role === 'seller' && <button className="text-button" onClick={openSellerDashboard}>My listings</button>}
               {currentUser.role === 'seller' && <button className="text-button" onClick={openSellerReservations}>Reservations</button>}
               {currentUser.role === 'buyer' && <button className="text-button" onClick={openReservations}>My reservations</button>}
@@ -550,7 +595,50 @@ function App() {
       </header>
 
       <main id="top">
-        {activeView === 'seller-listings' ? (
+        {activeView === 'saved-listings' ? (
+          <section className="seller-dashboard saved-dashboard">
+            <div className="seller-dashboard-heading">
+              <div>
+                <span className="eyebrow eyebrow-muted">YOUR SHORTLIST</span>
+                <h1>Saved <em>items.</em></h1>
+                <p>Keep track of listings you may want to come back to.</p>
+              </div>
+              <button className="button button-outline" onClick={() => setActiveView('browse')}>Browse items</button>
+            </div>
+            {savedListingsError && <div className="inline-alert" role="alert">{savedListingsError}</div>}
+            {savedListingsBusy && savedListings.length === 0 ? (
+              <div className="loading-state"><span className="spinner" /> Loading saved items...</div>
+            ) : savedListings.length === 0 ? (
+              <div className="empty-state seller-empty">
+                <div className="empty-icon">♡</div>
+                <h3>No saved items yet</h3>
+                <p>Open a listing and choose “Save for later” to keep it here.</p>
+                <button className="button button-dark" onClick={() => setActiveView('browse')}>Browse the marketplace</button>
+              </div>
+            ) : (
+              <div className="seller-listing-list">
+                {savedListings.map((listing) => (
+                  <article className="seller-listing-row saved-listing-row" key={listing.id}>
+                    <button className="seller-listing-thumb saved-listing-open" onClick={() => openListing(listing.id)} aria-label={`View ${listing.title}`}>
+                      {listing.image_url
+                        ? <img src={apiAssetUrl(listing.image_url)} alt="" />
+                        : <span>{categoryArt[listing.category_name] || '✦'}</span>}
+                    </button>
+                    <div className="seller-listing-copy">
+                      <span className="seller-listing-kicker">{listing.category_name}</span>
+                      <button className="saved-listing-title" onClick={() => openListing(listing.id)}>{listing.title}</button>
+                      <p>{listing.quantity} available · Seller: {listing.seller_name}</p>
+                    </div>
+                    <div className="seller-listing-actions">
+                      <strong>{money(listing.price)}</strong>
+                      <button className="button button-outline" onClick={() => toggleSavedListing(listing)}>Remove</button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+        ) : activeView === 'seller-listings' ? (
           <section className="seller-dashboard">
             <div className="seller-dashboard-heading">
               <div>
@@ -943,6 +1031,13 @@ function App() {
                       <div className="detail-actions"><button className="button button-dark" onClick={openEditListing}>Edit listing</button><button className="button button-outline danger-button" onClick={deactivateListing}>Remove listing</button></div>
                     ) : !selectedReservation && currentUser?.role === 'buyer' && (
                       <button className="button button-accent button-full" onClick={reserveSelectedListing}>Reserve this item <span>→</span></button>
+                    )}
+                    {!isOwner && (
+                      <button className="button button-outline button-full saved-toggle" onClick={() => toggleSavedListing(selectedListing)}>
+                        {currentUser
+                          ? savedListings.some((item) => item.id === selectedListing.id) ? '♥ Saved — remove from saved items' : '♡ Save for later'
+                          : 'Sign in to save this item'}
+                      </button>
                     )}
                     {!currentUser && <button className="button button-accent button-full" onClick={reserveSelectedListing}>Sign in to reserve <span>→</span></button>}
                     {currentUser?.role === 'seller' && !isOwner && <p className="seller-note">Sign in with a buyer account to reserve an item.</p>}

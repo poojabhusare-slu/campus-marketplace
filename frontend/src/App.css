@@ -90,6 +90,10 @@ a { color: inherit; text-decoration: none; }
 .seller-listing-list { border-top: 1px solid var(--line); }
 .seller-listing-row { display: grid; grid-template-columns: 100px minmax(0, 1fr) auto; align-items: center; gap: 20px; padding: 17px 0; border-bottom: 1px solid var(--line); }
 .seller-listing-thumb { width: 100px; height: 82px; display: grid; place-items: center; overflow: hidden; border-radius: 6px; background: #e8ece3; color: var(--green); font-size: 33px; }
+.saved-listing-open { padding: 0; border: 0; cursor: pointer; }
+.saved-listing-title { display: block; max-width: 100%; margin: 5px 0; padding: 0; border: 0; background: none; color: var(--ink); font: 500 20px/1.25 var(--serif); text-align: left; overflow-wrap: anywhere; }
+.saved-listing-title:hover { color: var(--orange); }
+.saved-toggle { margin-top: 10px; }
 .seller-listing-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .seller-listing-copy { min-width: 0; }
 .seller-listing-kicker { color: #8d958d; font-size: 8px; letter-spacing: .65px; text-transform: uppercase; }

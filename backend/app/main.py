@@ -27,6 +27,7 @@ from app.services.reservations import expire_pending_reservations
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("campus_marketplace")
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
+AI_DESCRIPTION_TIMEOUT_SECONDS = 2.5
 UPLOAD_DIR = Path(__file__).resolve().parents[1] / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 Image.MAX_IMAGE_PIXELS = 20_000_000
@@ -386,7 +387,9 @@ async def describe_listing(
     try:
         from openai import AsyncOpenAI
 
-        client = AsyncOpenAI(api_key=api_key, timeout=2.5, max_retries=0)
+        client = AsyncOpenAI(
+            api_key=api_key, timeout=AI_DESCRIPTION_TIMEOUT_SECONDS, max_retries=0
+        )
         response = await asyncio.wait_for(
             client.responses.create(
                 model=model,
@@ -397,7 +400,7 @@ async def describe_listing(
                     f"condition: {request.item_condition}. Return only the description."
                 ),
             ),
-            timeout=2.8,
+            timeout=AI_DESCRIPTION_TIMEOUT_SECONDS,
         )
         description = response.output_text.strip()
         if not description:

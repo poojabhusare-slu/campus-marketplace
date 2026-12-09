@@ -87,6 +87,12 @@ function App() {
   const [reservations, setReservations] = useState([])
   const [reservationsBusy, setReservationsBusy] = useState(false)
   const [reservationsError, setReservationsError] = useState('')
+  const [sellerReservationsOpen, setSellerReservationsOpen] = useState(false)
+  const [sellerReservations, setSellerReservations] = useState([])
+  const [sellerReservationsBusy, setSellerReservationsBusy] = useState(false)
+  const [sellerReservationsError, setSellerReservationsError] = useState('')
+  const [sellerReservationsOffset, setSellerReservationsOffset] = useState(0)
+  const [sellerReservationsHasMore, setSellerReservationsHasMore] = useState(false)
   const [notice, setNotice] = useState('')
   const [activeView, setActiveView] = useState('browse')
   const [sellerListings, setSellerListings] = useState([])
@@ -268,6 +274,8 @@ function App() {
     setReservation(null)
     setReservationsOpen(false)
     setReservations([])
+    setSellerReservationsOpen(false)
+    setSellerReservations([])
     setActiveView('browse')
     setSellerListings([])
     setNotice('You have signed out')
@@ -285,6 +293,26 @@ function App() {
       setReservationsError(error.message)
     } finally {
       setReservationsBusy(false)
+    }
+  }
+
+  async function openSellerReservations() {
+    setSellerReservationsOpen(true)
+    await loadSellerReservations()
+  }
+
+  async function loadSellerReservations(offset = 0, append = false) {
+    setSellerReservationsBusy(true)
+    setSellerReservationsError('')
+    try {
+      const result = await apiRequest(`/seller/reservations?limit=${PAGE_SIZE}&offset=${offset}`)
+      setSellerReservations((previous) => append ? [...previous, ...result.items] : result.items)
+      setSellerReservationsOffset(offset + result.items.length)
+      setSellerReservationsHasMore(result.has_more)
+    } catch (error) {
+      setSellerReservationsError(error.message)
+    } finally {
+      setSellerReservationsBusy(false)
     }
   }
 
@@ -511,6 +539,7 @@ function App() {
             <div className="account-menu">
               <span className="account-name"><span className="account-dot" />{currentUser.name}</span>
               {currentUser.role === 'seller' && <button className="text-button" onClick={openSellerDashboard}>My listings</button>}
+              {currentUser.role === 'seller' && <button className="text-button" onClick={openSellerReservations}>Reservations</button>}
               {currentUser.role === 'buyer' && <button className="text-button" onClick={openReservations}>My reservations</button>}
               <button className="text-button" onClick={logout}>Sign out</button>
             </div>
@@ -719,8 +748,8 @@ function App() {
 
       {notice && <div className="toast" role="status">{notice}<button onClick={() => setNotice('')} aria-label="Dismiss">×</button></div>}
 
-      {(authOpen || listingOpen || selectedListing || detailLoading || reservationsOpen) && (
-        <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) { setAuthOpen(false); setListingOpen(false); setSelectedListing(null); setReservationsOpen(false) } }}>
+      {(authOpen || listingOpen || selectedListing || detailLoading || reservationsOpen || sellerReservationsOpen) && (
+        <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) { setAuthOpen(false); setListingOpen(false); setSelectedListing(null); setReservationsOpen(false); setSellerReservationsOpen(false) } }}>
           {authOpen && (
             <section className="modal auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title">
               <button className="modal-close" onClick={() => setAuthOpen(false)} aria-label="Close">×</button>
@@ -826,6 +855,61 @@ function App() {
                     </article>
                   ))}
                 </div>
+              )}
+            </section>
+          )}
+
+          {sellerReservationsOpen && (
+            <section className="modal reservations-modal" role="dialog" aria-modal="true" aria-labelledby="seller-reservations-title">
+              <button className="modal-close" onClick={() => setSellerReservationsOpen(false)} aria-label="Close reservations">×</button>
+              <span className="eyebrow eyebrow-muted">SELLER ACTIVITY</span>
+              <h2 id="seller-reservations-title">Reservations for my items</h2>
+              <p className="modal-lede">See which items are on hold or have a confirmed pickup.</p>
+              {sellerReservationsError && <div className="form-error" role="alert">{sellerReservationsError}</div>}
+              {sellerReservationsBusy ? (
+                <div className="loading-state"><span className="spinner" /> Loading reservations...</div>
+              ) : sellerReservations.length === 0 ? (
+                <div className="empty-state reservations-empty">
+                  <div className="empty-icon">✦</div>
+                  <h3>No reservations for your items</h3>
+                  <p>Buyer reservations will appear here when someone holds one of your listings.</p>
+                </div>
+              ) : (
+                <>
+                  <div className="reservation-history-list">
+                    {sellerReservations.map((item) => (
+                      <article className="reservation-history-item" key={item.reservation_id}>
+                        <div className="reservation-history-art">
+                          {item.image_url
+                            ? <img src={apiAssetUrl(item.image_url)} alt="" />
+                            : <span aria-hidden="true">{categoryArt[item.category_name] || '✦'}</span>}
+                        </div>
+                        <div className="reservation-history-copy">
+                          <span className={`reservation-status status-${item.status}`}>{item.status}</span>
+                          <h3>{item.title}</h3>
+                          <p>{item.category_name} · {money(item.price)} · Buyer: {item.buyer_name}</p>
+                          <span className="reservation-history-note">
+                            {item.status === 'pending'
+                              ? `Hold expires ${new Date(`${item.expires_at}Z`).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`
+                              : item.status === 'confirmed'
+                                ? `Pickup confirmed. Contact ${item.buyer_email} to coordinate.`
+                                : item.status === 'expired'
+                                  ? 'The hold expired and the item was returned to the marketplace.'
+                                  : 'This reservation is no longer active.'}
+                          </span>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                  {sellerReservationsHasMore && (
+                    <div className="load-more-wrap">
+                      <button className="button button-outline load-more" disabled={sellerReservationsBusy}
+                        onClick={() => loadSellerReservations(sellerReservationsOffset, true)}>
+                        {sellerReservationsBusy ? 'Loading...' : 'Load more reservations'}
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
             </section>
           )}

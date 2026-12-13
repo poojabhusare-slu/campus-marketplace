@@ -1,0 +1,254 @@
+\documentclass[10pt]{article}
+\usepackage[letterpaper,margin=0.55in,headheight=12pt,headsep=7pt,footskip=16pt]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{float}
+\usepackage{tikz}
+\usetikzlibrary{positioning,fit,arrows.meta}
+\usepackage{fancyhdr}
+\usepackage{xurl}
+\usepackage[hidelinks]{hyperref}
+\usepackage{titlesec}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.6pt}
+\setlength{\tabcolsep}{3pt}
+\renewcommand{\arraystretch}{1.02}
+\setlist{nosep,leftmargin=*}
+\captionsetup{font=footnotesize,skip=2pt,labelformat=empty}
+\titlespacing*{\section}{0pt}{4pt}{2pt}
+\titleformat*{\section}{\large\bfseries}
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{Billiken Market}
+\rhead{CSCI 5360 -- Web Technologies Fall 2026}
+\cfoot{\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\tikzset{
+  box/.style={draw=blue!55!black,fill=blue!5,rounded corners=2pt,align=center,
+    font=\small,minimum height=0.68cm,inner sep=4pt},
+  flow/.style={-{Stealth[length=2mm]},thick,draw=blue!60!black},
+  opt/.style={-{Stealth[length=2mm]},thick,dashed,draw=gray!75}
+}
+
+\begin{document}
+% ---------------- Page 1: main text ----------------
+\begin{center}
+{\Large\bfseries Billiken Market: Campus Marketplace for Student Items}\\[-1pt]
+{\small Web Technologies Fall 2026}\\
+{\small Pooja Bhusare \quad | \quad Project R3 \quad | \quad Red Track (Application)}\\[-1pt]
+{\footnotesize December 12, 2026 \quad | \quad Branch: main \quad | \quad Commit: \texttt{166f2ce9}}\\[-1pt]
+{\footnotesize Repository: \url{https://github.com/poojabhusare-slu/campus-marketplace}}\\[-1pt]
+{\footnotesize Live demo: \url{https://campus-marketplace-nine.vercel.app/}}
+\end{center}
+\vspace{-5pt}
+\noindent\colorbox{blue!8}{\parbox{\dimexpr\linewidth-2\fboxsep}{\textbf{Main finding.} On a seeded 500-listing workload, search met its latency target with a 160.508 ms median of five run-level p95 values (target: below 300 ms). Recommendations averaged 5.0 of 5 topic matches versus 1.1 for a deterministic random baseline, and 50 concurrent reservation requests produced zero oversells.}}
+
+\section*{Problem and goal}
+SLU students need a convenient campus-focused way to find and exchange textbooks, electronics, furniture, and other items. The goal is to make campus buying and selling easier while preserving inventory when buyers compete. Success targets were search p95 below 300 ms on 500 listings, at least 1.5 of 5 recommendation matches, and no listing reserved more than once under concurrent requests.
+
+\section*{1. What I built}
+Billiken Market is a Red Track (R3) React and FastAPI marketplace backed by MySQL, with JWT authentication. The React frontend is deployed on Vercel, and the FastAPI backend is deployed on Railway. Sellers manage listings and images; buyers search, receive TF-IDF recommendations, save items, reserve and confirm pickup, and message sellers.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\linewidth}{@{}P{3.1cm}P{1.9cm}P{1.35cm}Y@{}}
+\toprule
+\textbf{Midterm task} & \textbf{Priority} & \textbf{Status} & \textbf{Evidence}\\
+\midrule
+Authentication and profiles & Essential & Complete & JWT; missing/expired token 401; duplicate email 409.\\
+Listings and inventory & Essential & Complete & Owner-checked CRUD, image upload, version-checked inventory.\\
+Reservations and checkout & Essential & Complete & 15-minute holds; checkout confirms; duplicate checkout 409.\\
+Search and ranking & Ambitious & Complete & E1 median p95 160.508 ms; target below 300 ms.\\
+Recommendations & Ambitious & Complete & E2: 5.0/5 matches; random baseline 1.1/5.\\
+AI description drafts & Ambitious & Complete & Timeout returns fallback within 3 s; T3 tested.\\
+Redis caching & If Time Permits & Not built & No Redis cache or with/without-cache result.\\
+\bottomrule
+\end{tabularx}
+\caption{Notice all seven midterm tasks are represented; Redis was optional and remains unimplemented.}
+\end{table}
+\normalsize
+
+The main scope change was adding saved listings, seller reservation management, and messaging to complete more buyer and seller workflows. Redis remained an optional midterm item and was not used in the reported evaluation.
+
+\section*{2. How my code works: Version-checked reservations}
+\textbf{System architecture.} The React/Vite frontend is served from Vercel. The FastAPI backend and MySQL database are hosted on Railway. The backend handles uploaded images, runs reservation expiry every minute, and can call the OpenAI Responses API for optional text drafts.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=0.55cm and 1.9cm]
+  \node[box,minimum width=2.45cm] (web) {React/Vite UI\\Vercel};
+  \node[box,minimum width=2.8cm,right=of web] (api) {FastAPI\\Railway + JWT};
+  \node[box,minimum width=2.25cm,right=of api] (db) {MySQL 8\\Database};
+  \node[box,minimum width=2.0cm,below=0.42cm of api] (vol) {Listing image\\handling};
+  \node[box,minimum width=2.15cm,left=of vol] (sched) {Expiry job\\every 1 minute};
+  \node[box,minimum width=2.3cm,right=4.85cm of vol] (llm) {OpenAI Responses API\\optional text drafts};
+  \node[draw=gray!75,dashed,rounded corners,fit=(web),inner sep=7pt,
+    label={[font=\footnotesize]above:Vercel}] (vhost) {};
+  \node[draw=gray!75,dashed,rounded corners,fit=(api)(db)(vol)(sched),inner sep=7pt,
+    label={[font=\footnotesize]above:Railway}] (rhost) {};
+  \draw[flow] (web.east) -- node[midway,above,fill=white,inner sep=1pt,font=\scriptsize]{HTTPS / JSON} (api.west);
+  \draw[flow] (api.east) -- node[midway,above,fill=white,inner sep=1pt,font=\scriptsize]{SQL} (db.west);
+  \draw[flow] (api.south) -- (vol.north);
+  \draw[opt] (sched.east) -- (api.south west);
+  \draw[opt] (api.south east) -- node[right,font=\footnotesize]{HTTPS} (llm.north);
+\end{tikzpicture}
+\caption{Notice the frontend is on Vercel, the API is on Railway, and both external API calls use HTTPS.}
+\end{figure}
+
+\textbf{Reservation trace.} For an authenticated buyer and listing 42 (quantity 1, version 7):
+\begin{enumerate}[leftmargin=*,label=\arabic*.,itemsep=0pt,topsep=0pt]
+\item \texttt{frontend/src/App.jsx} sends \texttt{POST /reservations} with \texttt{listing\_id: 42} and the JWT.
+\item \texttt{create\_reservation} checks the buyer and listing, then updates only an active, in-stock listing still at version 7; quantity becomes 0, status sold, and version 8.
+\item One changed row creates a 15-minute hold and returns 201; a competing update changes no row and returns 409.
+\end{enumerate}
+
+\newpage
+% ---------------- Page 2: main text ----------------
+\textbf{The important decision (from \texttt{backend/app/main.py}):}
+\begin{quote}\footnotesize\ttfamily\vspace{-4pt}
+UPDATE listings\\
+SET status = CASE WHEN quantity = 1 THEN 'sold' ELSE status END,\\
+    quantity = quantity - 1,\\
+    version = version + 1\\
+WHERE id = :listing\_id\\
+  AND version = :version\\
+  AND quantity > 0\\
+  AND status = 'active'
+\end{quote}
+
+The version check gives competing buyers a clear conflict instead of overselling. It applies transaction and consistency concepts: SQLAlchemy manages the transaction, MySQL runs the update, and I wrote the checks and 409 response. If no row changes, no reservation is created.
+
+\section*{3. How I know it works}
+The test table summarizes the observed API results for midterm T1--T6.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{0.9}
+\begin{tabularx}{\linewidth}{@{}P{0.8cm}P{2.5cm}P{2.7cm}Y@{}}
+\toprule
+\textbf{Test} & \textbf{Input} & \textbf{Expected} & \textbf{Observed}\\
+\midrule
+T1 & 50 requests; 10 one-unit listings & One winner per item; others 409 & 10 reservations, 40 conflicts, 0 oversells.\\
+T2 & Reserve, checkout, retry & 201, 200, then 409 & Statuses matched.\\
+T3 & AI timeout & 200 with fallback under 3 s & 809.851 ms.\\
+T4--T6 & Negative price; missing/expired token; duplicate email & 422; 401; duplicate registration 409 & All expected error responses observed.\\
+\bottomrule
+\end{tabularx}
+\caption{Notice T1--T6 cover concurrency, checkout, timeout fallback, invalid input, and authentication failures.}
+\end{table}
+\renewcommand{\arraystretch}{1.02}
+\normalsize
+\textbf{Unit-test total:} 30 passed; 0 failed; 3.558 seconds (Docker Compose backend run).
+
+\textbf{Red Track evaluation metrics.}
+\begin{table}[H]
+\centering
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}P{1.45cm}P{3.15cm}P{1.8cm}Y@{}}
+\toprule
+\textbf{Metric} & \textbf{Workload} & \textbf{Target} & \textbf{Measured}\\
+\midrule
+E1 search & 500 listings; 5 rounds x 200 queries, concurrency 50 & Median run p95 $<$ 300 ms & 160.508 ms\\
+E2 recommendations & 20 synthetic users; top 5 each vs random & At least 1.5/5 matches & 5.0/5; random 1.1/5\\
+\bottomrule
+\end{tabularx}
+\caption{Notice both Red Track metric targets were met in the recorded synthetic workload.}
+\end{table}
+\normalsize
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.64\linewidth]{../figures/red_track_metrics.png}
+\caption{Notice all five E1 runs stayed under target; E2 exceeded target; E3 had no oversells; T3 returned fallback within 3 s.}
+\end{figure}
+
+The targets were met on synthetic data, but this does not establish real student preferences or campus-scale performance.
+
+\section*{4. What I learned}
+\textbf{Limitation and next experiment.} E1 and E2 used 500 seeded listings and synthetic interests, not student behavior or campus-scale traffic. Next I would compare search with and without Redis on a larger workload.
+
+\textbf{Unexpected test result.} A seller-scoping test first failed because its mock recorded no call; the corrected test passed.
+
+\textbf{How did I use LLMs?} Claude suggested row locks; I kept the conditional version check in \texttt{create\_reservation} (\texttt{backend/app/main.py}) and verified one reservation per listing across 50 E3 requests. ChatGPT helped plan and debug. OpenAI drafts are seller-reviewed and use fallback text on provider failure.
+
+\textbf{Takeaway.} A conditional database update and measured tests made reservations safer and easier to explain.
+
+\newpage
+% ---------------- Page 3: appendix, references and links ----------------
+\section*{Appendix: Detailed results and reproduction}
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\linewidth}{@{}P{1.75cm}P{5.0cm}Y@{}}
+\toprule
+\textbf{Measure} & \textbf{Detailed observation} & \textbf{Interpretation}\\
+\midrule
+E1 & Five run p95 values: 147.529, 193.855, 174.198, 160.508, 150.709 ms; median 160.508 ms. & Target below 300 ms met.\\
+E2 & 20 synthetic users each had 5/5 topic matches; random baseline mean was 1.1/5. & Target at least 1.5/5 met; topics were synthetic.\\
+E3 & 50 requests; 10 reservations; 40 conflicts; at most one success for each of 10 listings. & Zero oversells observed.\\
+\bottomrule
+\end{tabularx}
+\caption{Notice the appendix lists the five E1 runs and the observed E2 and E3 sample counts.}
+\end{table}
+\normalsize
+
+\textbf{Midterm plan changes.} Added saved listings, seller listing/reservation screens, and messaging; implemented image upload and timed reservation expiry. Redis caching remained unimplemented (If Time Permits). Real payments, a mobile app, and seller analytics remained explicit midterm exclusions.
+
+\textbf{Reproduce the checks.} Start fresh with Docker Compose, initialize the database from \texttt{database/schema.sql} and \texttt{database/seed.sql}, then run:
+\begin{quote}\footnotesize\ttfamily\vspace{-5pt}
+docker compose exec backend python -m unittest discover -s /app/tests -v\\
+(cd frontend \&\& npm ci \&\& npm run lint \&\& npm run build)\\
+python3 eval/run\_evaluations.py --prepare\\
+docker compose exec -T db mysql -ucampus\_user -pcampus\_dev\_password \textbackslash\\
+  campus\_marketplace < database/seed.sql\\
+docker compose exec -T db mysql -ucampus\_user -pcampus\_dev\_password \textbackslash\\
+  campus\_marketplace < eval/seed\_eval\_data.sql\\
+python3 eval/run\_evaluations.py
+\end{quote}
+The evaluation preparation loads its dedicated synthetic accounts and listing fixtures. Run it only against a test database, not the deployed submission database.
+
+\section*{References}
+\footnotesize
+[1] P. Bhusare, \emph{Campus Marketplace Midterm Report}, CSCI 5360, October 2026.\par
+[2] React Quick Start, \url{https://react.dev/learn}.\par
+[3] FastAPI Tutorial, \url{https://fastapi.tiangolo.com/tutorial/}.\par
+[4] MySQL 8.0 Full-Text Search, \url{https://dev.mysql.com/doc/refman/8.0/en/fulltext-search.html}.\par
+[5] OpenAI Text Generation, \url{https://developers.openai.com/api/docs/guides/text}.\par
+[6] scikit-learn, TF-IDF and Cosine Similarity, \url{https://scikit-learn.org/stable/modules/feature_extraction.html}.\par
+[7] M. Jones, J. Bradley, and N. Sakimura, JSON Web Token (JWT), RFC 7519, 2015.\par
+[8] Evaluation data: \texttt{eval/results/evaluation-20261210T021833Z.json}; synthetic workload created for this project.
+\normalsize
+
+\section*{Submission links}
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\linewidth}{@{}P{2.0cm}Y@{}}
+\toprule
+\textbf{Item} & \textbf{Link / value}\\
+\midrule
+Poster PDF & Repository path: \texttt{docs/Billiken\_Market\_Poster\_Final.pdf}\\
+Editable poster & \url{https://sluedu-my.sharepoint.com/:p:/r/personal/pooja_bhusare_slu_edu/_layouts/15/doc2.aspx?sourcedoc=\%7B241E8272-6EE8-4981-B8FA-76A2F1ABE0A8\%7D\&file=Billiken_Market_Poster\%20-Copy.pptx\&action=edit\&mobileredirect=true\&previoussessionid=d7461d00-303a-7466-e923-bd6b30bb317c}\\
+Code repository & \url{https://github.com/poojabhusare-slu/campus-marketplace}\\
+Backend API docs & \url{https://campus-marketplace-production-5126e674.up.railway.app/docs}\\
+Commit to grade & \texttt{166f2ce980a9edb209e8fdc9849a2f2ab1fd3db3} (branch \texttt{main})\\
+Live application & \url{https://campus-marketplace-nine.vercel.app/} (Vercel frontend)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+\normalsize
+
+\end{document}
